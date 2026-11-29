@@ -4,7 +4,8 @@
  * ctx = {
  *   cats:      [{ name, bothServices, usePriority }],
  *   roles:     [{ cat, name, count }],
- *   vols:      [{ id, name, roles, dates, lockedCats, svcLock, prio, kakaoId }],
+ *   vols:      [{ id, name, roles, dates, dateRoles, lockedCats, svcLock, prio, kakaoId }],
+ *              dateRoles: { '날짜|시간대': [역할] }  그날 맡을 역할만 고른 경우 (없으면 모든 역할)
  *   pairs:     [{ id, a, b, type: 'together' | 'apart' }]  같은 날 함께 배정 / 같은 날 피하기
  *              prio: { 팀: 'high' | 'low' }  관리자 배정 우선순위 (usePriority 팀만, 관리자에게만 보임)
  *   events:    [{ id, name, date, teams, slots: [{ k, label, start, end }] }],
@@ -64,6 +65,18 @@ const SLOT_RE = /^\d{4}-\d{2}-\d{2}\|(?:[12]|e[a-z0-9]+_s\d+)$/;
 function cleanSlots(list) {
   return uniq((Array.isArray(list) ? list : []).map(x => String(x).trim()).filter(x => SLOT_RE.test(x))).sort();
 }
+// 날짜별 역할: 가능한 날(dates)에 대해, 맡을 수 있는 역할 중 일부만 고른 경우만 남깁니다.
+function cleanDateRoles(input, dates, roles) {
+  const out = {};
+  if (!input || typeof input !== 'object') return out;
+  Object.keys(input).forEach(k => {
+    if (dates.indexOf(k) < 0 || !Array.isArray(input[k])) return;
+    const rs = uniq(input[k].map(String).filter(r => roles.indexOf(r) >= 0));
+    if (rs.length && rs.length < roles.length) out[k] = rs;
+  });
+  return out;
+}
+
 function cleanIds(ids) { return uniq((Array.isArray(ids) ? ids : []).map(String).filter(x => /^[A-Za-z0-9_-]{1,40}$/.test(x))); }
 
 /* ---------- 예배·이벤트 시간대 ---------- */
@@ -81,7 +94,7 @@ function occasions(ctx, month) {
     start: ((ctx.serviceTimes || {})[s] || [])[0] || '09:00', end: ((ctx.serviceTimes || {})[s] || [])[1] || '',
   })));
   (ctx.events || []).filter(e => e.date.indexOf(month) === 0).forEach(e => e.slots.forEach(sl => out.push({
-    d: e.date, s: 'e' + e.id + '_' + sl.k, group: 'e' + e.id, sunday: false, counts: !!e.replaces, eventId: e.id, evName: e.name,
+    d: e.date, s: 'e' + e.id + '_' + sl.k, group: 'e' + e.id, sunday: false, counts: !!e.replaces, eventId: e.id, evName: e.name, members: e.members || [],
     roles: ctx.roles.filter(r => e.teams.indexOf(r.cat) >= 0), label: sl.label || '', start: sl.start || '', end: sl.end || '',
   })));
   out.sort((a, b) => a.d.localeCompare(b.d) || (a.sunday === b.sunday ? 0 : a.sunday ? -1 : 1));
@@ -205,7 +218,9 @@ function buildSchedule(ctx, key, depth, memo) {
     dayOcc.forEach((o, oi) => o.roles.forEach((r, ri) => {
       if (((fixed[d] || {})[o.s] || {})[r.name]) return;
       tasks.push({ o, r, oi, ri, cands: ctx.vols.filter(v => v.roles.indexOf(r.name) >= 0 &&
-        v.dates.indexOf(d + '|' + o.s) >= 0 && (!o.sunday || !v.svcLock[r.cat] || v.svcLock[r.cat] === o.s)) });
+        v.dates.indexOf(d + '|' + o.s) >= 0 && (!o.sunday || !v.svcLock[r.cat] || v.svcLock[r.cat] === o.s) &&
+        (!(v.dateRoles || {})[d + '|' + o.s] || v.dateRoles[d + '|' + o.s].indexOf(r.name) >= 0) &&
+        (!(o.members || []).length || o.members.indexOf(v.id) >= 0)) });
     }));
     tasks.sort((a, b) => a.cands.length / a.r.count - b.cands.length / b.r.count || a.oi - b.oi || a.ri - b.ri);
 
@@ -255,9 +270,9 @@ function buildSchedule(ctx, key, depth, memo) {
 }
 
 /* ---------- 화면 데이터 ---------- */
-const eventView = e => ({ id: e.id, name: e.name, date: e.date, teams: e.teams, slots: e.slots, replaces: !!e.replaces });
+const eventView = e => ({ id: e.id, name: e.name, date: e.date, teams: e.teams, slots: e.slots, replaces: !!e.replaces, members: e.members || [] });
 const publicVol = v => ({ id: v.id, name: v.name, roles: v.roles, lockedCats: v.lockedCats, svcLock: v.svcLock, linked: !!v.kakaoId });
-const mineView = v => (v ? Object.assign(publicVol(v), { dates: v.dates }) : null);
+const mineView = v => (v ? Object.assign(publicVol(v), { dates: v.dates, dateRoles: v.dateRoles || {} }) : null);
 
 // 누구나 받는 데이터: 개인별 가능한 일정은 포함하지 않습니다.
 function publicView(ctx, month, memo) {
@@ -308,8 +323,11 @@ function adminExtras(ctx, month, admin, view, memo) {
     const dates = v.dates.filter(x => x.indexOf(month) === 0);
     const prio = {};
     cats.forEach(c => { if (usesPrio(ctx, c) && (v.prio || {})[c]) prio[c] = v.prio[c]; });
+    const dateRoles = {};
+    Object.keys(v.dateRoles || {}).forEach(k => { if (k.indexOf(month) === 0) dateRoles[k] = v.dateRoles[k]; });
     return Object.assign(publicVol(v), {
       dates,
+      dateRoles,
       prio,
       stats: { now: now[v.id] || 0, recent: recent[v.id] || 0, avail: uniq(dates.map(x => x.slice(0, 10))).length },
     });
@@ -324,7 +342,7 @@ function adminExtras(ctx, month, admin, view, memo) {
 
 module.exports = {
   SERVICES, PRIORITIES, PRIO_WEIGHT, usesPrio, UserError, fail, uniq, shiftMonth, sundays, eachCell, catNames, bothOk,
-  checkMonth, checkCat, plain, cleanName, cleanSlots, cleanIds,
+  checkMonth, checkCat, plain, cleanName, cleanSlots, cleanIds, cleanDateRoles,
   occasions, occOf, sunServices, countedKeys, buildSchedule, countServed, publicView, adminExtras, editableCats, needCat,
   eventView, publicVol, mineView,
 };

@@ -595,5 +595,91 @@ const L = require('../functions/src/logic');
     ok(S13.adapter.docs['config/main'].pairs.length === 1, 'saving roles keeps rules');
   }
 
+  /* ---------- 날짜별 역할 선택 ---------- */
+  {
+    const S14 = makeServer({ kakaoUsers });
+    const su = await S14.login('c1'), va = await S14.login('c4');
+    const post = (who, path, body) => S14.call('POST', path, { cookie: who.cookie, body: Object.assign({ month: M }, body) });
+    await post(su, '/api/setup', { code: 'SETUP-123' });
+    // 싱어는 넉넉하고 인도는 이 사람뿐: 평소엔 인도에 들어가지만, 12/6 1부는 싱어만
+    for (const n of ['싱어갑', '싱어을']) await post(su, '/api/admin/saveVolunteer', { name: n, roles: ['싱어'] });
+    let v0 = (await S14.call('GET', '/api/view?month=' + M, { cookie: su.cookie })).json;
+    for (const n of ['싱어갑', '싱어을']) await post(su, '/api/admin/saveDates', { id: v0.vols.find(x => x.name === n).id, dates: dec.flatMap(both) });
+    let r = await post(va, '/api/mine/save', { name: '다재다능', roles: ['인도', '싱어'], dates: dec.flatMap(both), touched: [M],
+      dateRoles: { [dec[0] + '|1']: ['싱어'], [dec[1] + '|1']: ['인도', '싱어'], [dec[2] + '|1']: ['드럼'], '2027-01-03|1': ['싱어'] } });
+    ok(r.status === 200 && JSON.stringify(r.json.me.vol.dateRoles) === JSON.stringify({ [dec[0] + '|1']: ['싱어'] }), 'only real subsets on checked dates are kept');
+    const at = (vw, d, s, role) => ((vw.schedule.slots[d][s] || {})[role] || []).map(p => p.name).join();
+    ok(at(r.json, dec[0], '1', '인도') === '' && at(r.json, dec[1], '1', '인도') === '다재다능', 'date role limits assignment that day');
+    ok(at(r.json, dec[0], '2', '인도') === '다재다능', 'other service that day unaffected');
+    // 관리자 대신 입력
+    let v = (await S14.call('GET', '/api/view?month=' + M, { cookie: su.cookie })).json;
+    const id = v.vols.find(x => x.name === '다재다능').id;
+    ok(JSON.stringify(v.vols.find(x => x.id === id).dateRoles) === JSON.stringify({ [dec[0] + '|1']: ['싱어'] }), 'admin sees date roles');
+    r = await post(su, '/api/admin/saveDates', { id, dates: dec.flatMap(both), dateRoles: { [dec[3] + '|2']: ['싱어'] } });
+    v = r.json;
+    ok(JSON.stringify(v.vols.find(x => x.id === id).dateRoles) === JSON.stringify({ [dec[3] + '|2']: ['싱어'] }) && at(v, dec[3], '2', '인도') === '', 'proxy saves date roles for the month');
+    // 날짜를 빼면 그 날의 역할 선택도 사라짐
+    r = await post(va, '/api/mine/save', { name: '다재다능', roles: ['인도', '싱어'], dates: [dec[0] + '|1'], touched: [M], dateRoles: { [dec[3] + '|2']: ['싱어'] } });
+    ok(JSON.stringify(r.json.me.vol.dateRoles) === '{}', 'unchecked date drops its role choice');
+    // 관리자가 역할에서 싱어를 빼면 '싱어만' 선택은 정리됨
+    await post(va, '/api/mine/save', { name: '다재다능', roles: ['인도', '싱어'], dates: dec.flatMap(both), touched: [M], dateRoles: { [dec[0] + '|1']: ['싱어'] } });
+    await post(su, '/api/admin/saveVolunteer', { id, name: '다재다능', roles: ['인도'] });
+    v = (await S14.call('GET', '/api/view?month=' + M, { cookie: su.cookie })).json;
+    ok(JSON.stringify(v.vols.find(x => x.id === id).dateRoles) === '{}' && at(v, dec[0], '1', '인도') === '다재다능', 'removed role cleans date roles');
+    const pub = (await S14.call('GET', '/api/view?month=' + M)).json;
+    ok(pub.vols.every(x => x.dateRoles === undefined), 'date roles not public');
+  }
+
+  /* ---------- 특정 인원 공지 · 특별 일정 ---------- */
+  {
+    const S15 = makeServer({ kakaoUsers });
+    const su = await S15.login('c1'), team = await S15.login('c3'), va = await S15.login('c4'), vb = await S15.login('c5'), vc = await S15.login('c6');
+    const post = (who, path, body) => S15.call('POST', path, { cookie: who.cookie, body: Object.assign({ month: M }, body) });
+    const get = who => S15.call('GET', '/api/view?month=' + M, who ? { cookie: who.cookie } : {}).then(r => r.json);
+    const SUB = n => ({ endpoint: 'https://fcm.googleapis.com/fcm/send/m' + n, keys: { p256dh: 'P' + n, auth: 'A' + n } });
+    await post(su, '/api/setup', { code: 'SETUP-123' });
+    await post(su, '/api/admin/setAdmin', { kakaoId: '1003', admin: { cats: ['찬양팀'] } });
+    await post(va, '/api/mine/save', { name: '싱어가', roles: ['싱어'], dates: [], touched: [M] });
+    await post(vb, '/api/mine/save', { name: '싱어나', roles: ['싱어'], dates: [], touched: [M] });
+    await post(vc, '/api/mine/save', { name: '음향다', roles: ['음향'], dates: [], touched: [M] });
+    for (const [w, n] of [[su, 1], [team, 3], [va, 4], [vb, 5], [vc, 6]]) await post(w, '/api/push/subscribe', { subscription: SUB(n) });
+    let v = await get(su);
+    const id = n => v.vols.find(x => x.name === n).id;
+    S15.push.sent.length = 0;
+    const to = () => S15.push.sent.map(x => x.endpoint.slice(-2)).sort().join();
+
+    // 특정 인원 공지
+    let r = await post(team, '/api/admin/saveNotice', { notice: { title: '개별 연락', target: 'people', members: [id('싱어가'), id('음향다')] } });
+    ok(r.status === 403, 'team admin cannot pick people from other team');
+    r = await post(team, '/api/admin/saveNotice', { notice: { title: '빈 대상', target: 'people', members: [] } });
+    ok(r.status === 400, 'people notice needs members');
+    r = await post(team, '/api/admin/saveNotice', { notice: { title: '솔로 파트 안내', body: '성탄 솔로', target: 'people', members: [id('싱어가')] } });
+    ok(r.status === 200 && to() === 'm4' && S15.push.sent[0].title === '공지 · 솔로 파트 안내', 'people notice pushes only to picked people');
+    ok(r.json.noticesAdmin[0].members.join() === id('싱어가'), 'admin list shows picked people');
+    ok((await get(va)).notices.some(n => n.title === '솔로 파트 안내') && !(await get(vb)).notices.some(n => n.title === '솔로 파트 안내'), 'only picked person sees it');
+    ok((await get(su)).notices.some(n => n.title === '솔로 파트 안내') && (await get(team)).notices.some(n => n.title === '솔로 파트 안내'), 'super admin and author see it');
+    ok((await get(va)).notices.every(n => n.members === undefined), 'members list not sent to volunteers');
+
+    // 특정 인원 특별 일정
+    r = await post(team, '/api/admin/saveEvent', { event: { name: '솔로 리허설', date: '2026-12-19', teams: ['찬양팀'], members: [id('싱어가'), id('음향다')], slots: [{ start: '15:00' }] } });
+    ok(r.status === 200, 'event with members saved');
+    const ev = r.json.allEvents.find(e => e.name === '솔로 리허설');
+    ok(ev.members.join() === id('싱어가'), 'members outside event teams dropped');
+    const k = '2026-12-19|e' + ev.id + '_s1';
+    await post(va, '/api/mine/save', { name: '싱어가', roles: ['싱어'], dates: [k], touched: [M] });
+    await post(vb, '/api/mine/save', { name: '싱어나', roles: ['싱어'], dates: [k], touched: [M] }); // 지정 안 된 사람이 몰래 체크해도
+    v = await get(su);
+    ok(v.schedule.slots['2026-12-19']['e' + ev.id + '_s1']['싱어'].map(p => p.name).join() === '싱어가', 'only members are assigned');
+    const seen = async w => { const x = await get(w); return x.events.some(e => e.id === ev.id) && !!(x.schedule.slots['2026-12-19'] || {})['e' + ev.id + '_s1']; };
+    ok(await seen(va) && await seen(su) && await seen(team), 'member and admins see restricted event');
+    ok(!(await seen(vb)) && !(await seen(vc)) && !(await seen(null)), 'others and logged-out cannot see it');
+    ok((await get(vb)).dayCounts[k] === undefined, 'counts hidden too');
+    r = await post(su, '/api/admin/saveEvent', { event: Object.assign({}, ev, { date: dec[2], replaces: true }) });
+    ok(r.status === 400, 'replacing event cannot be restricted');
+    // 지정 해제 → 모두에게 보임
+    r = await post(team, '/api/admin/saveEvent', { event: Object.assign({}, ev, { members: [] }) });
+    ok(await seen(vb), 'clearing members shows to team');
+  }
+
   summary();
 })().catch(e => { console.error(e); process.exitCode = 1; });

@@ -125,6 +125,9 @@ textarea{width:100%;font:inherit;margin-top:10px}
 .daycard{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px}
 .daycard .d{font-family:var(--f-display);font-size:20px;font-weight:700;line-height:1}
 .svcs{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.droles{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;font-size:12px}
+.droles .lbl{color:var(--muted);margin-right:2px}
+.droles .chip{padding:3px 9px;font-size:12px}
 .svc{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--surface);color:var(--ink);border-radius:8px;padding:7px 4px;cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:0;line-height:1.3}
 .svc small{font-size:11px;color:var(--muted)}
 .svc[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
@@ -248,13 +251,13 @@ async function api(path,body){
   return j;
 }
 
-const blankForm=()=>({id:"",name:"",roles:[],dates:[],touched:[],lockedCats:[],svcLock:{}});
-const formFrom=v=>({id:v.id,name:v.name,roles:[...v.roles],dates:[...(v.dates||[])],touched:[],lockedCats:[...v.lockedCats],svcLock:{...v.svcLock}});
+const blankForm=()=>({id:"",name:"",roles:[],dates:[],dateRoles:{},touched:[],lockedCats:[],svcLock:{}});
+const formFrom=v=>({id:v.id,name:v.name,roles:[...v.roles],dates:[...(v.dates||[])],dateRoles:JSON.parse(JSON.stringify(v.dateRoles||{})),touched:[],lockedCats:[...v.lockedCats],svcLock:{...v.svcLock}});
 const blankNew=()=>({name:"",roles:[],lockedCats:[],svcLock:{},prio:{}});
 const state={month:shiftMonth(monthKeyOf(new Date()),1),view:null,loading:true,error:"",loginMsg:"",formOwner:"",
   tab:"input",form:blankForm(),filter:"전체",editCell:null,volDraft:{},newVol:blankNew(),roleDraft:{},
   toast:"",toastErr:false,toastAt:"",busy:false,confirmDel:null,confirmReset:null,confirmUnlink:null,
-  linkPick:"",newReg:false,proxyId:"",evDraft:null,confirmEvDel:null,adminDraft:{},adminPick:"",volOpen:"",volQuery:"",volFilter:"all",newVolOpen:false,pushLocal:"",pushChecking:false,noticesAll:false,noticeDraft:null,noticeSeen:null,pairForm:{}};
+  linkPick:"",newReg:false,proxyId:"",evDraft:null,confirmEvDel:null,adminDraft:{},adminPick:"",volOpen:"",volQuery:"",volFilter:"all",newVolOpen:false,pushLocal:"",pushChecking:false,noticesAll:false,noticeDraft:null,noticeSeen:null,pairForm:{},mq:{}};
 const V=()=>state.view;
 const isAdmin=()=>!!(V()&&V().admin);
 const myCats=()=>isAdmin()?V().admin.cats:[];
@@ -340,14 +343,23 @@ function proxyBar(){
     <select id="proxyWho"><option value="">— 내 일정 입력 (카카오 로그인) —</option>${vs.map(v=>`<option value="${esc(v.id)}" ${v.id===state.proxyId?"selected":""}>${esc(v.name)}${v.linked?"":" (카카오 미연결)"}</option>`).join("")}</select>
     <span class="hint">카카오 계정이 없거나 입력을 어려워하는 분의 가능한 예배를 대신 체크할 수 있어요.</span></section>`;
 }
+// 날짜별 역할: 체크한 시간대마다, 그날 맡을 역할만 남길 수 있어요 (역할이 2개 이상일 때만).
+const slotRoles=(f,k)=>{const ev=(V().events||[]).find(e=>k.includes("|e"+e.id+"_"));
+  return f.roles.filter(r=>!ev||ev.teams.includes(roleCat(r)))};
+function dateRolesHtml(f,k,label){
+  const rs=slotRoles(f,k);if(!f.dates.includes(k)||rs.length<2)return "";
+  const pick=(f.dateRoles||{})[k];
+  return `<div class="droles"><span class="lbl">${esc(label)} 역할</span>${rs.map(r=>`<button class="chip" data-drole="${esc(r)}" data-dkey="${k}" aria-pressed="${!pick||pick.includes(r)}">${esc(r)}</button>`).join("")}</div>`;
+}
 function datesHtml(f){
   const days=sundays(state.month),allowed=allowedSvcs(f);
   const lockNotes=Object.keys(f.svcLock).filter(c=>f.svcLock[c]&&f.roles.some(r=>roleCat(r)===c)).map(c=>`${jo(c,"은","는")} ${svcLabel(f.svcLock[c])}로 고정돼 있어요.`);
   return `<div class="field"><span class="label">${esc(mLabel(state.month))} 중 봉사 가능한 예배</span>
     <div class="days cards">${days.map(d=>!sunSvcs(d).length?`<div class="daycard"><span class="d">${+d.slice(8)}일</span><div class="svcs"><span class="hint">특별 일정으로 대체 · 아래에서 체크해 주세요</span></div></div>`:`<div class="daycard"><span class="d">${+d.slice(8)}일</span><div class="svcs">${sunSvcs(d).map(s=>{
       const k=d+"|"+s,on=f.dates.includes(k),dis=!allowed.includes(s);
-      return `<button class="svc" data-day="${k}" aria-pressed="${on}" ${dis?"disabled":""}>${svcLabel(s)}<small>${(V().dayCounts||{})[k]||0}명 가능</small></button>`}).join("")}</div></div>`).join("")}</div>
+      return `<button class="svc" data-day="${k}" aria-pressed="${on}" ${dis?"disabled":""}>${svcLabel(s)}<small>${(V().dayCounts||{})[k]||0}명 가능</small></button>`}).join("")}</div>${sunSvcs(d).map(s=>dateRolesHtml(f,d+"|"+s,svcLabel(s))).join("")}</div>`).join("")}</div>
     ${lockNotes.map(n=>`<span class="hint">${esc(n)}</span>`).join("")}
+    ${f.roles.length>1?`<span class="hint">맡을 역할이 여럿이면 체크한 예배 아래에서 그날 할 역할만 남길 수 있어요. 그대로 두면 모든 역할 가능이에요.</span>`:""}
     <span class="hint">다른 달은 위의 ‹ › 로 이동해서 이어서 체크하면 함께 저장돼요.</span></div>
   ${eventsHtml(f)}`;
 }
@@ -357,9 +369,10 @@ function eventsHtml(f){
   return `<div class="field"><span class="label">${esc(mLabel(state.month))} 특별 일정</span>
     <div class="evlist">${evs.map(e=>{const mine=!myTeams.length||e.teams.some(t=>myTeams.includes(t));
       return `<div class="evcard${mine?"":" off"}">
-        <div class="evhead"><b>${esc(e.name)}</b><span class="meta">${+e.date.slice(5,7)}월 ${+e.date.slice(8)}일 (${dayName(e.date)})${e.replaces?" · 주일 예배 대체":""} · ${esc(e.teams.join("·"))}</span></div>
+        <div class="evhead"><b>${esc(e.name)}</b><span class="meta">${+e.date.slice(5,7)}월 ${+e.date.slice(8)}일 (${dayName(e.date)})${e.replaces?" · 주일 예배 대체":""}${(e.members||[]).length?" · 지정된 인원":""} · ${esc(e.teams.join("·"))}</span></div>
         <div class="evslots">${e.slots.map(sl=>{const k=e.date+"|e"+e.id+"_"+sl.k,on=f.dates.includes(k);
           return `<button class="svc" data-day="${k}" aria-pressed="${on}" ${mine?"":"disabled"}>${esc(sl.label)}<small>${esc(tRange(sl.start,sl.end))} · ${(V().dayCounts||{})[k]||0}명 가능</small></button>`}).join("")}</div>
+        ${e.slots.map(sl=>dateRolesHtml(f,e.date+"|e"+e.id+"_"+sl.k,sl.label)).join("")}
         ${mine?"":`<span class="hint">${esc(e.teams.join("·"))} 봉사자만 체크할 수 있어요.</span>`}</div>`}).join("")}</div></div>`;
 }
 
@@ -571,7 +584,7 @@ function eventsAdminHtml(){
     <h2>특별 일정 (비정기 이벤트)</h2>
     <p class="hint">성탄 이브 예배, 수련회처럼 주일이 아닌 일정을 만들면 ‘가능한 날짜 입력’과 스케줄 표에 함께 나오고 자동 배정돼요. 인원은 평소 역할 인원과 같고, 봉사 횟수에는 넣지 않아요. 단, ‘주일 예배 대체’로 만든 일정은 그 주일 예배 대신 열리고 주일처럼 횟수에 넣어요.</p>
     <div class="list" style="margin:12px 0">${list.length?list.map(e=>`<div class="item">
-      <div><b>${esc(e.name)}</b>${e.replaces?` <span class="badge">주일 대체</span>`:""} <span class="meta">${+e.date.slice(5,7)}월 ${+e.date.slice(8)}일 (${dayName(e.date)}) · ${esc(e.teams.join("·"))}</span>
+      <div><b>${esc(e.name)}</b>${e.replaces?` <span class="badge">주일 대체</span>`:""}${(e.members||[]).length?` <span class="badge">${e.members.length}명 지정</span>`:""} <span class="meta">${+e.date.slice(5,7)}월 ${+e.date.slice(8)}일 (${dayName(e.date)}) · ${esc(e.teams.join("·"))}</span>
         <div class="meta">${esc(slotTxt(e))}</div></div>
       ${e.editable?`<div class="row"><button class="btn ghost small" data-evedit="${esc(e.id)}">수정</button>
         <button class="btn danger small" data-evdel="${esc(e.id)}">${state.confirmEvDel===e.id?"한 번 더 누르면 삭제":"삭제"}</button></div>`:`<span class="meta">다른 팀 포함 · 전체 관리자만 수정</span>`}
@@ -584,6 +597,8 @@ function eventsAdminHtml(){
       </div>
       <div class="field"><span class="label">필요한 팀</span><div class="chips">${myCats().map(c=>`<button class="chip" data-evteam="${esc(c)}" aria-pressed="${d.teams.includes(c)}">${esc(c)}</button>`).join("")}</div></div>
       ${isMaster()&&d.date&&new Date(d.date+"T00:00:00").getDay()===0?`<label class="check"><input type="checkbox" id="evReplaces" ${d.replaces?"checked":""}> 이 주일의 정기 예배(1·2부)를 이 일정으로 대체 <span class="meta">· 봉사 횟수에 넣어요</span></label>`:d.replaces?`<p class="hint">주일 예배를 대체하는 일정이에요. 날짜는 주일이어야 해요.</p>`:""}
+      ${d.replaces?"":`<label class="check"><input type="checkbox" id="evRestrict" ${d.restrict?"checked":""}> 특정 인원만 <span class="meta">· 고른 사람만 이 일정을 보고 배정돼요 (캘린더에는 올리지 않아요)</span></label>
+      ${d.restrict?memberPickerHtml("ev",d.members||[],teamPool(d.teams)):""}`}
       <div class="field"><span class="label">시간대</span>
         ${d.slots.map((sl,i)=>`<div class="slotrow">
           <input type="text" id="evl${i}" data-evs="${i}" data-k="label" maxlength="12" placeholder="${d.slots.length>1?(i+1)+"부":"예배"}" value="${esc(sl.label)}" aria-label="시간대 이름">
@@ -643,7 +658,7 @@ function noticesHtml(){
   const when=iso=>{const d=new Date(iso);return isNaN(d)?"":`${d.getMonth()+1}월 ${d.getDate()}일`};
   return `<div class="notices">${shown.map(n=>`<article class="notice${n.pinned?" pin":""}">
       <div class="nh">${n.pinned?`<span aria-label="고정">📌</span>`:""}<b>${esc(n.title)}</b>
-        ${n.target!=="all"?`<span class="badge">${esc(n.target)}</span>`:""}${state.noticeSeen!==null&&n.createdAt>state.noticeSeen?`<span class="badge new">새 공지</span>`:""}
+        ${n.target==="people"?`<span class="badge">나에게</span>`:n.target!=="all"?`<span class="badge">${esc(n.target)}</span>`:""}${state.noticeSeen!==null&&n.createdAt>state.noticeSeen?`<span class="badge new">새 공지</span>`:""}
         <span class="meta">${esc(n.authorName)} · ${when(n.createdAt)}</span></div>
       ${n.body?`<p class="nb">${esc(n.body)}</p>`:""}
     </article>`).join("")}
@@ -651,15 +666,26 @@ function noticesHtml(){
   </div>`;
 }
 
+// 사람 고르기 (공지·특별 일정의 '특정 인원'): 이름 검색 + 칩으로 켜고 끄기
+function memberPickerHtml(key,selected,pool){
+  const q=(state.mq[key]||"").trim().toLowerCase();
+  const list=pool.slice().sort((a,b)=>a.name.localeCompare(b.name,"ko")).filter(v=>!q||v.name.toLowerCase().includes(q)||selected.includes(v.id));
+  return `<div class="field" style="margin:0"><span class="label">볼 사람 ${selected.length}명 선택${selected.length?` <button class="linkbtn" data-mclear="${key}">모두 해제</button>`:""}</span>
+    ${pool.length>8?`<input type="text" data-mq="${key}" placeholder="이름 검색" value="${esc(state.mq[key]||"")}" autocomplete="off" aria-label="사람 이름 검색">`:""}
+    <div class="chips sm" style="margin-top:6px">${list.map(v=>`<button class="chip" data-mpick="${key}" data-mid="${esc(v.id)}" aria-pressed="${selected.includes(v.id)}">${esc(v.name)}</button>`).join("")||`<span class="hint">고를 수 있는 사람이 없어요.</span>`}</div></div>`;
+}
+const teamPool=teams=>(V().vols||[]).filter(v=>v.roles.some(r=>teams.includes(roleCat(r))));
+
 // 관리 탭: 공지 쓰기·고치기 (전체 관리자는 전체/팀, 팀 담당자는 자기 팀)
-const blankNotice=()=>({id:"",title:"",body:"",target:isMaster()?"all":(myCats()[0]||""),pinned:false,until:"",push:true});
+const blankNotice=()=>({id:"",title:"",body:"",target:isMaster()?"all":(myCats()[0]||""),members:[],pinned:false,until:"",push:true});
 function noticesAdminHtml(){
   const list=V().noticesAdmin||[],d=state.noticeDraft;
-  const targets=[...(isMaster()?[["all","전체"]]:[]),...myCats().map(c=>[c,c])];
+  const targets=[...(isMaster()?[["all","전체"]]:[]),...myCats().map(c=>[c,c]),["people","특정 인원"]];
   const form=d?`<div class="newvol" style="margin-top:12px">
       <span class="label">${d.id?"공지 고치기":"새 공지"}</span>
-      <div class="row"><select id="ntTarget" aria-label="공지 대상">${targets.map(([k,l])=>`<option value="${esc(k)}" ${d.target===k?"selected":""}>${esc(l)}${k==="all"?" 공지":" 공지"}</option>`).join("")}</select>
+      <div class="row"><select id="ntTarget" aria-label="공지 대상">${targets.map(([k,l])=>`<option value="${esc(k)}" ${d.target===k?"selected":""}>${esc(l)}${k==="people"?"에게만":" 공지"}</option>`).join("")}</select>
         <label class="check"><input type="checkbox" id="ntPinned" ${d.pinned?"checked":""}> 맨 위에 고정</label></div>
+      ${d.target==="people"?memberPickerHtml("nt",d.members||[],isMaster()?(V().vols||[]):teamPool(myCats())):""}
       <input type="text" id="ntTitle" maxlength="60" placeholder="제목" value="${esc(d.title)}">
       <textarea class="nbody" id="ntBody" maxlength="1000" placeholder="내용 (선택)">${esc(d.body)}</textarea>
       <label class="field" style="margin:0"><span class="label">게시 종료일 (선택 · 이 날까지 보여요)</span><input type="date" id="ntUntil" value="${esc(d.until)}"></label>
@@ -671,7 +697,7 @@ function noticesAdminHtml(){
     <p class="hint">로그인한 봉사자에게 앱 맨 위에 보여요. 팀 공지는 그 팀 봉사자와 관리자에게만 보여요.</p>
     ${form}
     ${list.length?`<div class="list" style="margin-top:12px">${list.map(n=>`<div class="item" style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center">
-      <div>${n.pinned?"📌 ":""}<b>${esc(n.title)}</b> <span class="badge">${n.target==="all"?"전체":esc(n.target)}</span>${n.expired?` <span class="badge">기간 지남</span>`:""}
+      <div>${n.pinned?"📌 ":""}<b>${esc(n.title)}</b> <span class="badge">${n.target==="all"?"전체":n.target==="people"?`${(n.members||[]).length}명 지정`:esc(n.target)}</span>${n.expired?` <span class="badge">기간 지남</span>`:""}
         <div class="meta">${esc(n.authorName)}${n.until?` · ${esc(dLabel(n.until))}까지`:""}</div></div>
       <div class="row"><button class="btn ghost small" data-ntedit="${esc(n.id)}">수정</button><button class="btn danger small" data-ntdel="${esc(n.id)}">${state.confirmNtDel===n.id?"한 번 더 누르면 삭제":"삭제"}</button></div>
     </div>`).join("")}</div>`:""}
@@ -904,7 +930,7 @@ async function saveMine(){
   if(!f.roles.length)return flash("맡을 수 있는 역할을 하나 이상 골라 주세요.",true);
   state.busy=true;render();
   try{
-    const v=await api("/api/mine/save",{name,roles:f.roles,dates:f.dates,touched:[...new Set([...f.touched,state.month])],month:state.month});
+    const v=await api("/api/mine/save",{name,roles:f.roles,dates:f.dates,dateRoles:f.dateRoles||{},touched:[...new Set([...f.touched,state.month])],month:state.month});
     state.newReg=false;state.formOwner="";setView(v);state.busy=false;render();
     const n=v.me.vol.dates.filter(d=>d.startsWith(state.month)).length;
     flash(`저장했어요. ${mLabel(state.month)} 가능 ${n}개 예배`);
@@ -913,7 +939,7 @@ async function saveMine(){
 
 async function saveProxy(){
   const v=vol(state.proxyId);if(!v)return;
-  if(await run("admin/saveDates",{month:state.month,id:v.id,dates:state.form.dates},`${v.name}님의 ${mLabel(state.month)} 일정을 저장했어요.`)){loadProxyForm();render()}
+  if(await run("admin/saveDates",{month:state.month,id:v.id,dates:state.form.dates,dateRoles:state.form.dateRoles||{}},`${v.name}님의 ${mLabel(state.month)} 일정을 저장했어요.`)){loadProxyForm();render()}
 }
 
 async function setupAdmin(){
@@ -933,8 +959,14 @@ document.addEventListener("click",async e=>{
   if(t.id==="newReg"){state.newReg=true;state.form={...blankForm(),name:(V().me&&V().me.nickname)||""};return render()}
   if(t.id==="backLink"){state.newReg=false;return render()}
   if(t.id==="proxySave")return saveProxy();
-  if(t.dataset.role){state.form.roles=toggle(state.form.roles,t.dataset.role);return render()}
-  if(t.dataset.day){const f=state.form;f.dates=toggle(f.dates,t.dataset.day).sort();if(!f.touched.includes(M))f.touched.push(M);return render()}
+  if(t.dataset.role){const f=state.form;f.roles=toggle(f.roles,t.dataset.role);
+    Object.keys(f.dateRoles||{}).forEach(k=>{f.dateRoles[k]=f.dateRoles[k].filter(r=>f.roles.includes(r));if(!f.dateRoles[k].length)delete f.dateRoles[k]});return render()}
+  if(t.dataset.drole){const f=state.form,k=t.dataset.dkey,rs=slotRoles(f,k);f.dateRoles=f.dateRoles||{};
+    const cur=f.dateRoles[k]||rs.slice(),next=toggle(cur,t.dataset.drole).filter(r=>rs.includes(r));
+    if(!next.length)return flash("그날 할 역할을 하나 이상 남겨 주세요. 못 하는 날이면 예배 체크를 끄세요.",true);
+    if(next.length===rs.length)delete f.dateRoles[k];else f.dateRoles[k]=next;
+    if(!f.touched.includes(M))f.touched.push(M);return render()}
+  if(t.dataset.day){const f=state.form;f.dates=toggle(f.dates,t.dataset.day).sort();if(!f.dates.includes(t.dataset.day)&&f.dateRoles)delete f.dateRoles[t.dataset.day];if(!f.touched.includes(M))f.touched.push(M);return render()}
   if(t.id==="save")return saveMine();
   if(t.id==="copy")return copyText();
   if(t.id==="copyIcal"){const url=V().calendar.ical;
@@ -966,18 +998,21 @@ document.addEventListener("click",async e=>{
   if(t.id==="ntNew"){state.noticeDraft=blankNotice();return render()}
   if(t.id==="ntCancel"){state.noticeDraft=null;return render()}
   if(t.dataset.ntedit){const n=(V().noticesAdmin||[]).find(x=>x.id===t.dataset.ntedit);if(!n)return;
-    state.noticeDraft={id:n.id,title:n.title,body:n.body,target:n.target,pinned:n.pinned,until:n.until,push:false};render();
+    state.noticeDraft={id:n.id,title:n.title,body:n.body,target:n.target,members:[...(n.members||[])],pinned:n.pinned,until:n.until,push:false};render();
     const f=$("#ntTitle");if(f)f.scrollIntoView({block:"center",behavior:"smooth"});return}
   if(t.dataset.ntdel){const id=t.dataset.ntdel;if(state.confirmNtDel!==id){state.confirmNtDel=id;return render()}
     state.confirmNtDel=null;if(state.noticeDraft&&state.noticeDraft.id===id)state.noticeDraft=null;
     return run("admin/deleteNotice",{month:M,id},"공지를 지웠어요.","nt")}
   if(t.id==="ntSave"){const d=state.noticeDraft;if(!d)return;
     if(!d.title.trim())return flash("공지 제목을 입력해 주세요.",true,"nt");
+    if(d.target==="people"&&!(d.members||[]).length)return flash("공지를 볼 사람을 한 명 이상 골라 주세요.",true,"nt");
     state.busy=true;let v;
     try{v=await api("/api/admin/saveNotice",{month:M,notice:d})}catch(e){state.busy=false;if(!authError(e))flash(e.message,true,"nt");return}
     state.busy=false;state.noticeDraft=null;setView(v);render();
     return flash(v.pushed===undefined?"공지를 저장했어요.":v.pushed?`공지를 올렸어요. ${v.pushed}대 기기에 알림을 보냈어요.`:"공지를 올렸어요. 아직 알림을 켠 사람이 없어서 알림은 가지 않았어요.",false,"nt")}
   if(t.id==="copyNext")return copyText(true);
+  if(t.dataset.mpick){const d=t.dataset.mpick==="nt"?state.noticeDraft:state.evDraft;if(!d)return;d.members=toggle(d.members||[],t.dataset.mid);return render()}
+  if(t.dataset.mclear){const d=t.dataset.mclear==="nt"?state.noticeDraft:state.evDraft;if(d){d.members=[];render()}return}
   if(t.dataset.pairadd){const id=t.dataset.pairadd,f=state.pairForm[id]||{type:"together"};
     if(!f.other)return flash("함께/따로 정할 사람을 골라 주세요.",true,"vol");
     const ok=await run("admin/savePair",{month:M,a:id,b:f.other,type:f.type||"together"},"규칙을 추가했어요. 자동 배정에 바로 반영돼요.","vol");
@@ -1011,7 +1046,7 @@ ${location.origin}/?install=1
   if(t.id==="evNew"){state.evDraft=blankEvent();return render()}
   if(t.id==="evCancel"){state.evDraft=null;return render()}
   if(t.dataset.evedit){const e=(V().allEvents||[]).find(x=>x.id===t.dataset.evedit);if(!e)return;
-    state.evDraft={id:e.id,name:e.name,date:e.date,teams:[...e.teams],slots:e.slots.map(sl=>({...sl})),replaces:!!e.replaces};render();
+    state.evDraft={id:e.id,name:e.name,date:e.date,teams:[...e.teams],slots:e.slots.map(sl=>({...sl})),replaces:!!e.replaces,members:[...(e.members||[])],restrict:!!(e.members||[]).length};render();
     const f=$("#evAdmin");if(f)f.scrollIntoView({block:"start"});return}
   if(t.dataset.adsave){const k=t.dataset.adsave,d=state.adminDraft[k];if(!d)return;
     const admin=d.level==="all"?{all:true}:d.level==="team"&&d.cats.length?{cats:d.cats}:null;
@@ -1028,7 +1063,8 @@ ${location.origin}/?install=1
     if(!d.teams.length)return flash("필요한 팀을 하나 이상 골라 주세요.",true,"ev");
     if(d.slots.some(sl=>!sl.start))return flash("시간대마다 시작 시간을 넣어 주세요.",true,"ev");
     const ym=d.date.slice(0,7);
-    if(await run("admin/saveEvent",{month:M,event:d},`‘${d.name.trim()}’ 일정을 ${d.id?"수정했어요":"만들었어요"}.${ym!==M?` ${mLabel(ym)}로 넘어가면 볼 수 있어요.`:""}`,"ev")){state.evDraft=null;render()}return}
+    if(d.restrict&&!(d.members||[]).length)return flash("이 일정을 볼 사람을 한 명 이상 골라 주세요.",true,"ev");
+    if(await run("admin/saveEvent",{month:M,event:{...d,members:d.restrict&&!d.replaces?d.members:[]}},`‘${d.name.trim()}’ 일정을 ${d.id?"수정했어요":"만들었어요"}.${ym!==M?` ${mLabel(ym)}로 넘어가면 볼 수 있어요.`:""}`,"ev")){state.evDraft=null;render()}return}
   if(t.dataset.evdel){const id=t.dataset.evdel;if(state.confirmEvDel!==id){state.confirmEvDel=id;return render()}
     state.confirmEvDel=null;return run("admin/deleteEvent",{month:M,id},"특별 일정을 삭제했어요.","ev")}
   if(t.dataset.addrole){state.roleDraft[t.dataset.addrole].push({name:"",count:1});return render()}
@@ -1056,7 +1092,9 @@ document.addEventListener("change",e=>{
   if(t.id==="evReplaces"&&state.evDraft){state.evDraft.replaces=t.checked;return}
   if(t.dataset.pairother!==undefined){const id=t.dataset.pairother;state.pairForm[id]={...(state.pairForm[id]||{type:"together"}),other:t.value};return}
   if(t.dataset.pairtype!==undefined){const id=t.dataset.pairtype;state.pairForm[id]={...(state.pairForm[id]||{other:""}),type:t.value};return}
-  if(state.noticeDraft){if(t.id==="ntTarget")state.noticeDraft.target=t.value;if(t.id==="ntPinned")state.noticeDraft.pinned=t.checked;
+  if(t.id==="evRestrict"&&state.evDraft){state.evDraft.restrict=t.checked;return render()}
+  if(t.id==="ntTarget"&&state.noticeDraft){state.noticeDraft.target=t.value;return render()}
+  if(state.noticeDraft){if(t.id==="ntPinned")state.noticeDraft.pinned=t.checked;
     if(t.id==="ntUntil")state.noticeDraft.until=t.value;if(t.id==="ntPush")state.noticeDraft.push=t.checked}
   if(t.id==="evDate"&&state.evDraft){state.evDraft.date=t.value;if(new Date(t.value+"T00:00:00").getDay()!==0)state.evDraft.replaces=false;return render()}
   if(t.dataset.vprio){const dr=draftOf(t.dataset.vprio);dr.prio={...(dr.prio||{}),[t.dataset.vcat]:t.value};if(!t.value)delete dr.prio[t.dataset.vcat]}
@@ -1068,6 +1106,7 @@ document.addEventListener("input",e=>{
   if(t.id==="volQuery"){state.volQuery=t.value;render();const q=$("#volQuery");if(q){q.focus();q.setSelectionRange(q.value.length,q.value.length)}}
   if(t.id==="evName")state.evDraft.name=t.value;
   if(state.noticeDraft){if(t.id==="ntTitle")state.noticeDraft.title=t.value;if(t.id==="ntBody")state.noticeDraft.body=t.value}
+  if(t.dataset.mq){const key=t.dataset.mq;state.mq[key]=t.value;render();const q=document.querySelector(`[data-mq="${key}"]`);if(q){q.focus();q.setSelectionRange(q.value.length,q.value.length)}}
   if(t.id==="evDate")state.evDraft.date=t.value;
   if(t.dataset.evs!==undefined){state.evDraft.slots[+t.dataset.evs][t.dataset.k]=t.value}
   if(t.dataset.rc){const r=state.roleDraft[t.dataset.rc][+t.dataset.ri];

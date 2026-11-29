@@ -29,12 +29,13 @@ function ctxOf(data, config) {
   const catSet = cats.map(c => c.name);
   const roles = (data.roles && data.roles.length ? data.roles : config.DEFAULT_ROLES).filter(r => catSet.indexOf(r.cat) >= 0);
   const vols = Object.values(data.vols).map(v => ({
-    id: v.id, name: v.name, roles: v.roles || [], dates: v.dates || [],
+    id: v.id, name: v.name, roles: v.roles || [], dates: v.dates || [], dateRoles: v.dateRoles || {},
     lockedCats: (v.lockedCats || []).filter(c => catSet.indexOf(c) >= 0), svcLock: v.svcLock || {}, prio: v.prio || {}, kakaoId: v.kakaoId || '',
   })).sort((a, b) => a.id.localeCompare(b.id));
   const events = Object.values(data.events)
     .filter(e => e.name && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && (e.slots || []).length && (e.teams || []).some(t => catSet.indexOf(t) >= 0))
-    .map(e => ({ id: e.id, name: e.name, date: e.date, teams: e.teams.filter(t => catSet.indexOf(t) >= 0), slots: e.slots, replaces: !!e.replaces }))
+    .map(e => ({ id: e.id, name: e.name, date: e.date, teams: e.teams.filter(t => catSet.indexOf(t) >= 0), slots: e.slots, replaces: !!e.replaces,
+      members: (e.members || []).filter(id => data.vols[id]) }))
     .sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name));
   const confirmed = {}, overrides = {}, sunMode = {};
   Object.keys(data.months).forEach(m => {
@@ -117,7 +118,7 @@ async function view(deps, auth, q) {
     v.me = { nickname: (u && u.nickname) || '', vol: L.mineView(ctx.vols.find(x => x.kakaoId === auth.kakaoId)), admin };
     v.setupNeeded = !hasSuper(data) && !!deps.setupCode;
     const myVol = ctx.vols.find(x => x.kakaoId === auth.kakaoId);
-    v.notices = visibleNotices(data, ctx, auth.kakaoId, admin).map(noticeView);
+    v.notices = visibleNotices(data, ctx, auth.kakaoId, admin).map(n => noticeView(n));
     v.push = deps.push ? {
       publicKey: deps.push.publicKey,
       devices: Object.values(data.push).filter(s => s.kakaoId === auth.kakaoId).length,
@@ -139,8 +140,8 @@ async function view(deps, auth, q) {
       v.pairs = ctx.pairs.filter(p => canPair(ctx, admin, [p.a, p.b])).map(p => ({ id: p.id, a: p.a, b: p.b, type: p.type }));
       // 관리 탭: 내가 관리하는 공지, 알림 켠 봉사자 수
       const cats = L.editableCats(ctx, admin);
-      v.noticesAdmin = Object.values(data.notices).filter(n => canEditNotice(admin, cats, n.target))
-        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).map(noticeView);
+      v.noticesAdmin = Object.values(data.notices).filter(n => canEditNotice(ctx, admin, cats, n))
+        .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).map(n => noticeView(n, true));
       const mine = ctx.vols.filter(x => admin.all || x.roles.some(r => cats.indexOf(roleCatOf(ctx, r)) >= 0));
       const pushOn = new Set(Object.values(data.push).map(s => s.kakaoId));
       const hasApp = x => !!(x.kakaoId && data.users[x.kakaoId] && data.users[x.kakaoId].appAt);
@@ -150,7 +151,22 @@ async function view(deps, auth, q) {
       (v.vols || []).forEach(x => { x.app = appIds.has(x.id); });
     }
   }
+  hideRestrictedEvents(v, ctx, auth, data);
   return v;
+}
+// 특정 인원만 지정한 특별 일정: 지정된 사람과 그 팀 관리자(전체 관리자 포함)에게만 보여요.
+function hideRestrictedEvents(v, ctx, auth, data) {
+  const admin = auth ? adminOf(data.users[auth.kakaoId]) : null;
+  const myVol = auth ? ctx.vols.find(x => x.kakaoId === auth.kakaoId) : null;
+  const cats = admin ? L.editableCats(ctx, admin) : [];
+  const hidden = ctx.events.filter(e => e.members.length &&
+    !(admin && (admin.all || e.teams.some(t => cats.indexOf(t) >= 0))) && !(myVol && e.members.indexOf(myVol.id) >= 0)).map(e => e.id);
+  if (!hidden.length) return;
+  const tag = k => { const m = /\|e([a-z0-9]+)_/.exec(k) || /^e([a-z0-9]+)_/.exec(k); return m && hidden.indexOf(m[1]) >= 0; };
+  v.events = (v.events || []).filter(e => hidden.indexOf(e.id) < 0);
+  if (v.allEvents) v.allEvents = v.allEvents.filter(e => hidden.indexOf(e.id) < 0);
+  Object.keys(v.schedule.slots).forEach(d => Object.keys(v.schedule.slots[d]).forEach(s => { if (tag(s)) delete v.schedule.slots[d][s]; }));
+  Object.keys(v.dayCounts || {}).forEach(k => { if (tag(k)) delete v.dayCounts[k]; });
 }
 
 /* ---------- 로그인 기록 ---------- */
@@ -221,6 +237,7 @@ async function saveMine(deps, auth, body) {
     v.name = name;
     v.roles = uniq(roles);
     v.dates = uniq((v.dates || []).filter(x => touched.indexOf(x.slice(0, 7)) < 0).concat(dates)).sort();
+    v.dateRoles = mergeDateRoles(v, body.dateRoles, touched);
     v.savedMonths = uniq((v.savedMonths || []).concat(touched)).sort().slice(-24);
     v.updatedAt = nowIso();
     tx.putVol(v);
@@ -238,6 +255,14 @@ async function saveMine(deps, auth, body) {
       { except: auth.kakaoId, throttleKey: 'dates:' + v.id });
   }
   return view(deps, auth, { month });
+}
+
+// 날짜별 역할: 저장한 달은 새로 받은 값으로, 다른 달은 그대로 두되 지금 역할·가능한 날에 맞게 정리합니다.
+function mergeDateRoles(v, input, months) {
+  const keep = {};
+  Object.keys(v.dateRoles || {}).forEach(k => { if (months.indexOf(k.slice(0, 7)) < 0) keep[k] = v.dateRoles[k]; });
+  const all = Object.assign(keep, L.cleanDateRoles(input, v.dates.filter(x => months.indexOf(x.slice(0, 7)) >= 0), v.roles));
+  return L.cleanDateRoles(all, v.dates, v.roles);
 }
 
 /* ---------- 첫 관리자 설정 ---------- */
@@ -285,6 +310,7 @@ ADMIN.saveVolunteer = (tx, ctx, admin, b) => {
   if (!cur.roles.length && !curRaw) fail('역할을 하나 이상 골라 주세요.');
   cur.name = name;
   cur.updatedAt = nowIso();
+  if (cur.dateRoles) cur.dateRoles = L.cleanDateRoles(cur.dateRoles, cur.dates || [], cur.roles);
   tx.putVol(cur);
 };
 
@@ -298,8 +324,10 @@ ADMIN.saveDates = (tx, ctx, admin, b, month) => {
   const cur = tx.data.vols[String(b.id)];
   if (!cur) fail('봉사자를 찾을 수 없어요.');
   const mine = L.cleanSlots(b.dates).filter(x => x.indexOf(month) === 0);
+  const dates = uniq((cur.dates || []).filter(x => x.indexOf(month) !== 0).concat(mine)).sort();
   tx.putVol(Object.assign({}, cur, {
-    dates: uniq((cur.dates || []).filter(x => x.indexOf(month) !== 0).concat(mine)).sort(),
+    dates,
+    dateRoles: mergeDateRoles(Object.assign({}, cur, { dates }), b.dateRoles, [month]),
     savedMonths: uniq((cur.savedMonths || []).concat([month])).sort().slice(-24),
     updatedAt: nowIso(),
   }));
@@ -468,9 +496,18 @@ ADMIN.saveEvent = (tx, ctx, admin, b, month) => {
   else if (!!ev.replaces !== replaces) fail('주일 예배 대체는 전체 관리자만 설정할 수 있어요.', 'forbidden');
   if (replaces && new Date(date + 'T00:00:00').getDay() !== 0) fail('주일 예배 대체는 주일(일요일) 날짜에만 할 수 있어요.');
 
+  // 특정 인원만: 그 팀 역할이 있는 봉사자만 고를 수 있어요. 비우면 팀 전체.
+  const members = uniq((Array.isArray(ev.members) ? ev.members : []).map(String)).filter(mid => {
+    const v = ctx.vols.find(x => x.id === mid);
+    return v && v.roles.some(r => teams.indexOf(roleCatOf(ctx, r)) >= 0);
+  }).slice(0, 200);
+  if (Array.isArray(ev.members) && ev.members.length && !members.length) fail('지정한 사람 중 이 팀에서 봉사할 수 있는 사람이 없어요.');
+  if (replaces && members.length) fail('주일 예배를 대체하는 일정은 팀 전체에게 보여야 해요. 특정 인원 지정을 풀어 주세요.');
+
   const id = cur ? cur.id : newId(6).toLowerCase();
   const doc = { id, name, date, teams, slots, updatedAt: nowIso() };
   if (replaces) doc.replaces = true;
+  if (members.length) doc.members = members;
   tx.putEvent(doc);
   // 날짜를 바꿨다면 봉사자들이 체크해 둔 가능 여부도 새 날짜로 옮깁니다.
   if (cur && cur.date !== date) {
@@ -754,10 +791,23 @@ async function remindDuty(deps, now) {
 const NOTICE_ALL = 'all';
 const roleCatOf = (ctx, r) => (ctx.roles.find(x => x.name === r) || {}).cat;
 const todaySeoul = () => new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
-const canEditNotice = (admin, cats, target) => !!admin && (admin.all || (target !== NOTICE_ALL && cats.indexOf(target) >= 0));
-function noticeView(n) {
-  return { id: n.id, title: n.title, body: n.body, target: n.target, pinned: !!n.pinned, until: n.until || '',
+const NOTICE_PEOPLE = 'people';
+// 전체 공지: 전체 관리자 / 팀 공지: 그 팀 담당자 / 특정 인원: 고른 사람이 모두 내 팀 봉사자일 때
+function canEditNotice(ctx, admin, cats, n) {
+  if (!admin) return false;
+  if (admin.all) return true;
+  if (n.target === NOTICE_ALL) return false;
+  if (n.target === NOTICE_PEOPLE) {
+    const ms = n.members || [];
+    return ms.length > 0 && ms.every(id => { const v = ctx.vols.find(x => x.id === id); return !v || v.roles.some(r => cats.indexOf(roleCatOf(ctx, r)) >= 0); });
+  }
+  return cats.indexOf(n.target) >= 0;
+}
+function noticeView(n, withMembers) {
+  const out = { id: n.id, title: n.title, body: n.body, target: n.target, pinned: !!n.pinned, until: n.until || '',
     authorName: n.authorName || '', createdAt: n.createdAt || '', updatedAt: n.updatedAt || '', expired: !!(n.until && n.until < todaySeoul()) };
+  if (withMembers && n.target === NOTICE_PEOPLE) out.members = n.members || [];
+  return out;
 }
 // 이 사람이 볼 수 있는 공지: 전체 공지, 내가 속한 팀(역할) 또는 관리하는 팀의 공지. 기간 지난 공지는 빼요.
 function noticeTeams(data, ctx, kakaoId, admin) {
@@ -767,11 +817,20 @@ function noticeTeams(data, ctx, kakaoId, admin) {
   if (vol) vol.roles.forEach(r => { const c = roleCatOf(ctx, r); if (c) set.add(c); });
   return set;
 }
+function canSeeNotice(data, ctx, kakaoId, admin, n, teams) {
+  if (n.target === NOTICE_ALL) return true;
+  if (n.target === NOTICE_PEOPLE) {
+    if ((admin && admin.all) || n.authorId === kakaoId) return true;
+    const vol = ctx.vols.find(x => x.kakaoId === kakaoId);
+    return !!vol && (n.members || []).indexOf(vol.id) >= 0;
+  }
+  return !teams || teams.has(n.target);
+}
 function visibleNotices(data, ctx, kakaoId, admin) {
   const teams = noticeTeams(data, ctx, kakaoId, admin);
   const today = todaySeoul();
   return Object.values(data.notices)
-    .filter(n => !(n.until && n.until < today) && (n.target === NOTICE_ALL || !teams || teams.has(n.target)))
+    .filter(n => !(n.until && n.until < today) && canSeeNotice(data, ctx, kakaoId, admin, n, teams))
     .sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || String(b.createdAt).localeCompare(String(a.createdAt)))
     .slice(0, 30);
 }
@@ -780,8 +839,11 @@ ADMIN.saveNotice = (tx, ctx, admin, b, month) => {
   const n = b.notice || {};
   const cats = L.editableCats(ctx, admin);
   const target = String(n.target || '');
-  if (target !== NOTICE_ALL && L.catNames(ctx).indexOf(target) < 0) fail('공지 대상을 골라 주세요.');
-  if (!canEditNotice(admin, cats, target)) fail(target === NOTICE_ALL ? '전체 공지는 전체 관리자만 쓸 수 있어요.' : '내가 맡은 팀에만 공지할 수 있어요.', 'forbidden');
+  if (target !== NOTICE_ALL && target !== NOTICE_PEOPLE && L.catNames(ctx).indexOf(target) < 0) fail('공지 대상을 골라 주세요.');
+  const members = target === NOTICE_PEOPLE ? uniq((Array.isArray(n.members) ? n.members : []).map(String)).filter(id => tx.data.vols[id]).slice(0, 200) : [];
+  if (target === NOTICE_PEOPLE && !members.length) fail('공지를 볼 사람을 한 명 이상 골라 주세요.');
+  if (!canEditNotice(ctx, admin, cats, { target, members })) fail(target === NOTICE_ALL ? '전체 공지는 전체 관리자만 쓸 수 있어요.'
+    : target === NOTICE_PEOPLE ? '내가 맡은 팀의 봉사자만 고를 수 있어요.' : '내가 맡은 팀에만 공지할 수 있어요.', 'forbidden');
   const title = L.plain(String(n.title || '')).trim().slice(0, 60);
   const body = String(n.body || '').replace(/\r\n?/g, '\n').trim().slice(0, 1000);
   if (!title) fail('공지 제목을 입력해 주세요.');
@@ -789,11 +851,12 @@ ADMIN.saveNotice = (tx, ctx, admin, b, month) => {
   if (until && !/^\d{4}-\d{2}-\d{2}$/.test(until)) fail('게시 종료일이 올바르지 않아요.');
   const cur = n.id ? tx.data.notices[String(n.id)] : null;
   if (n.id && !cur) fail('공지를 찾을 수 없어요. 새로고침해 주세요.', 'not_found');
-  if (cur && !canEditNotice(admin, cats, cur.target)) fail('이 공지는 고칠 수 없어요.', 'forbidden');
+  if (cur && !canEditNotice(ctx, admin, cats, cur)) fail('이 공지는 고칠 수 없어요.', 'forbidden');
   const author = Object.values(tx.data.vols).find(v => v.kakaoId === b.__by);
   const doc = Object.assign({}, cur || { id: newId(8).toLowerCase(), createdAt: nowIso(), authorId: b.__by,
     authorName: (author && author.name) || ((tx.data.users[b.__by] || {}).nickname) || '관리자' },
   { title, body, target, pinned: !!n.pinned, until, updatedAt: nowIso() });
+  if (members.length) doc.members = members; else delete doc.members;
   tx.putNotice(doc);
   return { notice: doc, isNew: !cur, push: n.push !== false && !cur ? true : !!n.push };
 };
@@ -801,7 +864,7 @@ ADMIN.saveNotice = (tx, ctx, admin, b, month) => {
 ADMIN.deleteNotice = (tx, ctx, admin, b) => {
   const cur = tx.data.notices[String(b.id || '')];
   if (!cur) fail('공지를 찾을 수 없어요. 새로고침해 주세요.', 'not_found');
-  if (!canEditNotice(admin, L.editableCats(ctx, admin), cur.target)) fail('이 공지는 지울 수 없어요.', 'forbidden');
+  if (!canEditNotice(ctx, admin, L.editableCats(ctx, admin), cur)) fail('이 공지는 지울 수 없어요.', 'forbidden');
   tx.delNotice(cur.id);
 };
 
@@ -811,13 +874,16 @@ async function pushNotice(deps, notice, except) {
   const ctx = ctxOf(data, deps.config);
   const ids = new Set(Object.values(data.push).map(s => s.kakaoId));
   const to = Array.from(ids).filter(k => k !== except && prefsOf(data.users[k]).notice).filter(k => {
-    if (notice.target === NOTICE_ALL) return true;
-    const teams = noticeTeams(data, ctx, k, adminOf(data.users[k]));
-    return !teams || teams.has(notice.target);
+    if (notice.target === NOTICE_PEOPLE) { // 고른 사람에게만 (관리자라도 고르지 않았으면 안 감)
+      const vol = ctx.vols.find(x => x.kakaoId === k);
+      return !!vol && (notice.members || []).indexOf(vol.id) >= 0;
+    }
+    const admin = adminOf(data.users[k]);
+    return canSeeNotice(data, ctx, k, admin, notice, noticeTeams(data, ctx, k, admin));
   });
   if (!to.length) return 0;
   const body = notice.body ? notice.body.replace(/\s+/g, ' ').slice(0, 120) : '';
-  return notifySafe(deps, { title: `${notice.target === NOTICE_ALL ? '공지' : notice.target + ' 공지'} · ${notice.title}`, body, url: '/?notice=' + notice.id, tag: 'notice-' + notice.id }, { to });
+  return notifySafe(deps, { title: `${notice.target === NOTICE_ALL || notice.target === NOTICE_PEOPLE ? '공지' : notice.target + ' 공지'} · ${notice.title}`, body, url: '/?notice=' + notice.id, tag: 'notice-' + notice.id }, { to });
 }
 
 /* ---------- 구글 캘린더 ---------- */
@@ -834,6 +900,7 @@ async function syncCalendar(deps, month, cat) {
   const desired = {};
   if (slots) {
     L.occasions(ctx, month).forEach(o => {
+      if ((o.members || []).length) return; // 특정 인원만 보는 일정은 공용 캘린더에 올리지 않아요.
       const roles = o.roles.filter(r => r.cat === cat);
       if (!roles.length) return;
       const lines = roles.map(r => ({ role: r.name, names: ((((slots[o.d] || {})[o.s]) || {})[r.name] || []).map(p => p.name) }));
