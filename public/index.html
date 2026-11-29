@@ -597,8 +597,8 @@ function eventsAdminHtml(){
         <label class="field"><span class="label">날짜</span><input type="date" id="evDate" value="${esc(d.date)}"></label>
       </div>
       <div class="field"><span class="label">필요한 팀</span><div class="chips">${myCats().map(c=>`<button class="chip" data-evteam="${esc(c)}" aria-pressed="${d.teams.includes(c)}">${esc(c)}</button>`).join("")}</div></div>
-      ${isMaster()&&d.date&&new Date(d.date+"T00:00:00").getDay()===0?`<label class="check"><input type="checkbox" id="evReplaces" ${d.replaces?"checked":""}> 이 주일의 정기 예배(1·2부)를 이 일정으로 대체 <span class="meta">· 봉사 횟수에 넣어요</span></label>`:d.replaces?`<p class="hint">주일 예배를 대체하는 일정이에요. 날짜는 주일이어야 해요.</p>`:""}
-      ${d.replaces?"":`<label class="check"><input type="checkbox" id="evRestrict" ${d.restrict?"checked":""}> 특정 인원만 <span class="meta">· 고른 사람만 이 일정을 보고 배정돼요 (캘린더에는 올리지 않아요)</span></label>
+      ${isMaster()&&d.date&&new Date(d.date+"T00:00:00").getDay()===0?`<label class="check" style="align-items:flex-start"><input type="checkbox" id="evReplaces" ${d.replaces?"checked":""}> <span>이 주일의 정기 예배(1·2부)를 이 일정으로 대체<span class="meta" style="display:block">봉사 횟수에 넣어요</span></span></label>`:d.replaces?`<p class="hint">주일 예배를 대체하는 일정이에요. 날짜는 주일이어야 해요.</p>`:""}
+      ${d.replaces?"":`<label class="check" style="align-items:flex-start"><input type="checkbox" id="evRestrict" ${d.restrict?"checked":""}> <span>특정 인원만<span class="meta" style="display:block">고른 사람만 이 일정을 보고 배정돼요 (캘린더에는 올리지 않아요)</span></span></label>
       ${d.restrict?memberPickerHtml("ev",d.members||[],teamPool(d.teams)):""}`}
       <div class="field"><span class="label">시간대</span>
         ${d.slots.map((sl,i)=>`<div class="slotrow">
@@ -864,7 +864,7 @@ function renderSettings(){
       ${usesPrio(c)?`<label class="check">배정 우선순위 <select class="small" id="pr-${esc(key)}-${esc(c)}" data-vprio="${esc(key)}" data-vcat="${esc(c)}">
         ${PRIOS.map(([k,l])=>`<option value="${k}" ${(dr.prio[c]||"")===k?"selected":""}>${l}</option>`).join("")}</select></label>`:""}</div></div>`;
   $("#view").innerHTML=`
-  <div class="row" style="margin-bottom:16px;justify-content:space-between"><span class="scope">${master?"전체 관리자":esc(cats.join("·"))+" 담당자"}${V().me.nickname?` · ${esc(V().me.nickname)}`:""}</span><button class="btn ghost" id="kakaoLogout">로그아웃</button></div>
+  <div class="row" style="margin-bottom:16px;justify-content:space-between"><span class="scope">${master?"전체 관리자":esc(cats.join("·"))+" 담당자"}${V().me.nickname?` · ${esc(V().me.nickname)}`:""}</span><span class="row"><a class="linkbtn" href="/tutorial-admin.mp4" target="_blank" rel="noopener">관리자 사용법 영상 ▶</a><button class="btn ghost" id="kakaoLogout">로그아웃</button></span></div>
   ${toastHtml()}
   <div class="grid2" style="margin-top:12px">
     <section class="panel">
