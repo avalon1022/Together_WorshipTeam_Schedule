@@ -399,7 +399,8 @@ function renderInput(){
       <h2>카카오로 로그인하고 일정 입력하기</h2>
       <p>내 가능한 예배를 입력하거나 고치려면 카카오 계정으로 로그인해 주세요. 스케줄 보기는 로그인 없이 할 수 있어요.</p>
       ${kakaoButton()}
-      <p class="hint">카카오 회원번호만 확인하고, 카카오톡 메시지나 친구 목록에는 접근하지 않아요.</p></section>`);
+      <p class="hint">카카오 회원번호만 확인하고, 카카오톡 메시지나 친구 목록에는 접근하지 않아요.</p>
+      <p style="margin-top:12px"><a class="linkbtn" href="/tutorial.mp4" target="_blank" rel="noopener">처음이세요? 1분 사용법 영상 보기 ▶</a></p></section>`);
   }
   const A={me:me.vol,nick:me.nickname};
   const who=`<div class="row whoami"><span>카카오로 로그인됨${A.me?` · <b>${esc(A.me.name)}</b>님`:A.nick?` · ${esc(A.nick)}`:""}${me.admin?` <span class="scope">${me.admin.all?"전체 관리자":esc(me.admin.cats.join("·"))+" 담당"}</span>`:""}</span><button class="btn ghost small" id="kakaoLogout">로그아웃</button></div>`;
@@ -716,6 +717,7 @@ async function checkPush(){
   state.pushChecking=false;if(st!==state.pushLocal){state.pushLocal=st;if(state.tab!=="schedule")render()}
 }
 // 푸시 알림 카드: 이름을 연결한 봉사자와 관리자가 이 기기에서 알림을 켜고, 받을 알림 종류를 고릅니다.
+const hourLabel=h=>h<12?`오전 ${h}시`:h===12?"낮 12시":`${h<18?"오후":"저녁"} ${h-12}시`;
 function pushCardHtml(){
   const P=V().push;
   if(P===undefined)return "";
@@ -728,10 +730,10 @@ function pushCardHtml(){
   else if(state.pushLocal==="unsupported")body=`<p>이 브라우저는 푸시 알림을 지원하지 않아요. 휴대폰의 Chrome이나 홈 화면 앱에서 열어 주세요.</p>`;
   else if(state.pushLocal==="denied")body=`<p>이 기기에서 알림이 차단돼 있어요. 휴대폰 설정(또는 주소창의 자물쇠 → 권한)에서 이 앱의 알림을 허용한 뒤 다시 와 주세요.</p>`;
   else if(state.pushLocal==="on")body=`<p><b>이 기기에서 알림을 받고 있어요.</b> 받을 알림을 골라 주세요.</p>
-    <div class="prefs">${[["duty",`봉사 전날 (저녁 ${P.dutyHour}시)`],["input","다음 달 일정 입력 안내"],["notice","공지"],...(master?[["admin","관리자 소식"]]:[])].map(([k,l])=>`<button class="chip" data-pref="${k}" aria-pressed="${!!P.prefs[k]}">${l}</button>`).join("")}</div>
-    <p class="hint">다음 달 일정 입력 안내: 매달 마지막 주 월요일 ${P.inputHour>12?"오후 "+(P.inputHour-12):"오전 "+P.inputHour}시, 그 주 목요일까지 입력하지 않았으면 목요일에 한 번 더${master?" · 관리자 소식: 봉사자 가입·일정 입력, 다른 관리자의 확정, 마지막 주 목요일 미입력자 명단":""}</p>
+    <div class="prefs">${[["duty",`봉사 전날 (${hourLabel(P.dutyHour)})`],["input","다음 달 일정 입력 안내"],["notice","공지"],...(master?[["admin","관리자 소식"]]:[])].map(([k,l])=>`<button class="chip" data-pref="${k}" aria-pressed="${!!P.prefs[k]}">${l}</button>`).join("")}</div>
+    <p class="hint">다음 달 일정 입력 안내: 매달 마지막 주 월요일 ${hourLabel(P.inputHour)}, 그 주 목요일까지 입력하지 않았으면 목요일에 한 번 더${master?" · 관리자 소식: 봉사자 가입·일정 입력, 다른 관리자의 확정, 마지막 주 목요일 미입력자 명단":""}</p>
     <div class="row"><button class="btn ghost" id="pushTest">시험 알림 보내기</button><button class="btn ghost" id="pushOff">이 기기 알림 끄기</button></div>`;
-  else body=`<p>봉사 전날 저녁 ${P.dutyHour}시에 내 봉사를, 월말에는 다음 달 일정 입력을 알려 드리고, 새 공지도 바로 알려 드려요.${master?" 관리자 소식(가입·일정 입력·확정·미입력자)도 받을 수 있어요.":""}</p>
+  else body=`<p>봉사 전날 ${hourLabel(P.dutyHour)}에 내 봉사를, 월말에는 다음 달 일정 입력을 알려 드리고, 새 공지도 바로 알려 드려요.${master?" 관리자 소식(가입·일정 입력·확정·미입력자)도 받을 수 있어요.":""}</p>
     <div class="row"><button class="btn" id="pushOn" ${state.pushLocal?"":"disabled"}>이 기기에서 알림 받기</button></div>`;
   return `<section class="panel" style="margin-top:20px">
     <h2>알림 받기</h2>${body}
@@ -1221,7 +1223,7 @@ function guideHtml(){
       ${PWA.deferred?`<div class="row" style="margin-top:12px"><button class="btn" id="installGo">이 컴퓨터에 설치</button></div>`:""}`;
   return `<div class="guide" id="guide" role="dialog" aria-modal="true" aria-labelledby="guideTitle"><div class="sheet">
     <div class="row" style="justify-content:space-between;align-items:center"><h3 id="guideTitle">홈 화면에 앱 설치하기</h3><button class="icon-btn" id="guideClose" aria-label="닫기">×</button></div>
-    <div class="why">설치하면 주소를 찾지 않고 아이콘으로 바로 열리고, <b>봉사 전날 알림</b>과 <b>새 공지</b>를 받을 수 있어요.</div>
+    <div class="why">설치하면 주소를 찾지 않고 아이콘으로 바로 열리고, <b>봉사 전날 알림</b>과 <b>새 공지</b>를 받을 수 있어요. <a class="linkbtn" href="/tutorial.mp4" target="_blank" rel="noopener">1분 사용법 영상 ▶</a></div>
     ${steps}
   </div></div>`;
 }
