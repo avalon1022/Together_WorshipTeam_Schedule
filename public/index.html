@@ -257,7 +257,7 @@ const blankNew=()=>({name:"",roles:[],lockedCats:[],svcLock:{},prio:{}});
 const state={month:shiftMonth(monthKeyOf(new Date()),1),view:null,loading:true,error:"",loginMsg:"",formOwner:"",
   tab:"input",form:blankForm(),filter:"전체",editCell:null,volDraft:{},newVol:blankNew(),roleDraft:{},
   toast:"",toastErr:false,toastAt:"",busy:false,confirmDel:null,confirmReset:null,confirmUnlink:null,
-  linkPick:"",newReg:false,proxyId:"",evDraft:null,confirmEvDel:null,adminDraft:{},adminPick:"",volOpen:"",volQuery:"",volFilter:"all",newVolOpen:false,pushLocal:"",pushChecking:false,noticesAll:false,noticeDraft:null,noticeSeen:null,pairForm:{},mq:{}};
+  linkPick:"",newReg:false,proxyId:"",evDraft:null,confirmEvDel:null,adminDraft:{},adminPick:"",volOpen:"",volQuery:"",volFilter:"all",volRole:"",volSort:"name",newVolOpen:false,pushLocal:"",pushChecking:false,noticesAll:false,noticeDraft:null,noticeSeen:null,pairForm:{},mq:{}};
 const V=()=>state.view;
 const isAdmin=()=>!!(V()&&V().admin);
 const myCats=()=>isAdmin()?V().admin.cats:[];
@@ -765,10 +765,23 @@ function volFilterChips(vols,cats){
   return volFilterDefs(cats).map(([k,l,f])=>{const n=vols.filter(f).length;
     return (k==="none"||k==="unlinked"||k==="noapp")&&!n&&state.volFilter!==k?"":`<button class="chip" data-vfilter="${esc(k)}" aria-pressed="${state.volFilter===k}">${esc(l)} ${n}</button>`}).join("");
 }
+// 팀을 고르면 그 팀의 역할로 한 번 더 좁힐 수 있어요.
+function volRoleChips(vols,cats){
+  if(!cats.includes(state.volFilter))return "";
+  const inCat=vols.filter(v=>volInCat(v,state.volFilter));
+  return `<div class="chips sm" id="volRoles" style="align-items:center;padding-left:10px;border-left:2px solid var(--line)"><span class="meta">역할</span><button class="chip" data-vrolef="" aria-pressed="${!state.volRole}">${esc(state.volFilter)} 전체 ${inCat.length}</button>${catRoles(state.volFilter).map(r=>{
+    const n=inCat.filter(v=>v.roles.includes(r.name)).length;
+    return `<button class="chip" data-vrolef="${esc(r.name)}" aria-pressed="${state.volRole===r.name}">${esc(r.name)} ${n}</button>`}).join("")}</div>`;
+}
+const VOL_SORTS=[["name","이름순"],["avail","이번 달 가능 많은 순"],["fewest","이번 달 배정 적은 순"],["recent","최근 두 달 봉사 적은 순"]];
 function volVisible(vols,cats){
   const def=volFilterDefs(cats).find(d=>d[0]===state.volFilter)||volFilterDefs(cats)[0];
   const q=state.volQuery.trim().toLowerCase();
-  return vols.filter(v=>def[2](v)&&(!q||v.name.toLowerCase().includes(q)));
+  const role=cats.includes(state.volFilter)?state.volRole:"";
+  const st=v=>v.stats||{},byName=(a,b)=>a.name.localeCompare(b.name,"ko");
+  const cmp={name:byName,avail:(a,b)=>(st(b).avail||0)-(st(a).avail||0)||byName(a,b),
+    fewest:(a,b)=>(st(a).now||0)-(st(b).now||0)||byName(a,b),recent:(a,b)=>(st(a).recent||0)-(st(b).recent||0)||byName(a,b)}[state.volSort]||byName;
+  return vols.filter(v=>def[2](v)&&(!role||v.roles.includes(role))&&(!q||v.name.toLowerCase().includes(q))).sort(cmp);
 }
 // 함께/따로 배정 규칙 (펼친 봉사자 안에서 보고 추가)
 const PAIR_LABEL={together:"같은 날 함께",apart:"같은 날 피하기"};
@@ -865,6 +878,8 @@ function renderSettings(){
       ${V().vols.length?`<div class="vtools">
         <input type="text" id="volQuery" placeholder="이름 검색" value="${esc(state.volQuery)}" autocomplete="off" aria-label="봉사자 이름 검색">
         <div class="chips sm" id="volFilters">${volFilterChips(vols,cats)}</div>
+        ${volRoleChips(vols,cats)}
+        <label class="row" style="gap:8px;align-items:center"><span class="meta">정렬</span><select class="small" id="volSort" aria-label="봉사자 정렬">${VOL_SORTS.map(([k,l])=>`<option value="${k}" ${state.volSort===k?"selected":""}>${l}</option>`).join("")}</select></label>
       </div>`:""}
       <div class="list" id="volList">${volListHtml(vols,cats,draft,catControls,master)}</div>
       <p class="hint" style="margin-top:12px">‘역할 고정’을 켜면 봉사자 본인은 그 팀의 역할을 바꿀 수 없어요. ‘부 고정’을 정하면 그 팀 역할은 고정한 부에만 배정됩니다. ${master?"":"팀에서 빼려면 역할을 모두 해제하고 저장하세요."}</p>
@@ -1031,7 +1046,8 @@ ${location.origin}/?install=1
     catch(err){flash("복사하지 못했어요. 주소: "+location.origin+"/?install=1",true,"vol")}return}
   if(t.id==="nvToggle"){state.newVolOpen=!state.newVolOpen;return render()}
   if(t.dataset.vopen!==undefined){const id=t.dataset.vopen;state.volOpen=state.volOpen===id?"":id;state.confirmDel=state.confirmUnlink=null;return render()}
-  if(t.dataset.vfilter){state.volFilter=t.dataset.vfilter;return render()}
+  if(t.dataset.vfilter){state.volFilter=t.dataset.vfilter;state.volRole="";return render()}
+  if(t.dataset.vrolef!==undefined){state.volRole=t.dataset.vrolef;return render()}
   if(t.id==="nvSave"){const nv=state.newVol,name=nv.name.trim();
     if(!name)return flash("이름을 입력해 주세요.",true,"vol");
     if(!nv.roles.length)return flash("역할을 하나 이상 골라 주세요.",true,"vol");
@@ -1089,6 +1105,7 @@ document.addEventListener("change",e=>{
   if(t.dataset.vsvc){const dr=draftOf(t.dataset.vsvc);dr.svcLock={...dr.svcLock,[t.dataset.vcat]:t.value};if(!t.value)delete dr.svcLock[t.dataset.vcat]}
   if(t.dataset.sunmode){const d=t.dataset.sunmode,v=t.value;
     run("admin/setSunMode",{month:state.month,date:d,mode:v},`${dLabel(d)} 예배를 ${v==="only1"?"1부만으로":v==="only2"?"2부만으로":"평소대로(1부·2부)"} 바꿨어요.`,"sun");return}
+  if(t.id==="volSort"){state.volSort=t.value;return render()}
   if(t.id==="evReplaces"&&state.evDraft){state.evDraft.replaces=t.checked;return}
   if(t.dataset.pairother!==undefined){const id=t.dataset.pairother;state.pairForm[id]={...(state.pairForm[id]||{type:"together"}),other:t.value};return}
   if(t.dataset.pairtype!==undefined){const id=t.dataset.pairtype;state.pairForm[id]={...(state.pairForm[id]||{other:""}),type:t.value};return}
