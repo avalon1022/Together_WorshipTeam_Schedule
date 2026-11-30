@@ -4,11 +4,14 @@
  * - /api/, /auth/ 요청(로그인·데이터)은 건드리지 않습니다.
  * - 관리자 푸시 알림을 받아서 보여 주고, 누르면 해당 화면을 엽니다.
  */
-const CACHE = 'shell-v3';
+const CACHE = 'shell-v4';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/favicon.png'];
 
+// 파일 하나를 못 받아도 설치가 실패하지 않게 하나씩 저장합니다. (설치가 실패하면 알림도 켤 수 없어요)
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE)
+    .then(c => Promise.all(SHELL.map(u => c.add(u).catch(() => null))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
