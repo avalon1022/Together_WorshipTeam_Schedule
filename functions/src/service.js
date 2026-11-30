@@ -152,7 +152,21 @@ async function view(deps, auth, q) {
     }
   }
   hideRestrictedEvents(v, ctx, auth, data);
+  // 다음 달 스케줄은 전달 20일부터 봉사자에게 보여요 (관리자는 언제나)
+  const opens = scheduleOpens(month, deps.now ? deps.now() : Date.now());
+  if (opens && !(auth && adminOf(data.users[auth.kakaoId]))) {
+    v.schedule = Object.assign({}, v.schedule, { slots: {} });
+    v.scheduleOpens = opens;
+  }
   return v;
+}
+const SCHEDULE_OPEN_DAY = 20;
+// 아직 공개 전이면 공개 날짜('YYYY-MM-20'), 공개됐으면 null
+function scheduleOpens(month, nowMs) {
+  const today = new Date(nowMs + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  if (month <= today.slice(0, 7)) return null;
+  const open = L.shiftMonth(month, -1) + '-' + String(SCHEDULE_OPEN_DAY).padStart(2, '0');
+  return today < open ? open : null;
 }
 // 특정 인원만 지정한 특별 일정: 지정된 사람과 그 팀 관리자(전체 관리자 포함)에게만 보여요.
 function hideRestrictedEvents(v, ctx, auth, data) {

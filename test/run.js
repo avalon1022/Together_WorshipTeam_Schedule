@@ -681,5 +681,27 @@ const L = require('../functions/src/logic');
     ok(await seen(vb), 'clearing members shows to team');
   }
 
+  /* ---------- 다음 달 스케줄은 전달 20일부터 ---------- */
+  {
+    let now = Date.parse('2026-11-19T14:59:00Z'); // 서울 11/19 23:59
+    const S16 = makeServer({ kakaoUsers, now: () => now });
+    const su = await S16.login('c1'), va = await S16.login('c4');
+    const post = (who, path, body) => S16.call('POST', path, { cookie: who.cookie, body: Object.assign({ month: M }, body) });
+    await post(su, '/api/setup', { code: 'SETUP-123' });
+    await post(va, '/api/mine/save', { name: '봉사자', roles: ['음향'], dates: both(dec[0]), touched: [M] });
+    const get = (who, m) => S16.call('GET', '/api/view?month=' + (m || M), who ? { cookie: who.cookie } : {}).then(r => r.json);
+    let v = await get(va);
+    ok(v.scheduleOpens === '2026-11-20' && Object.keys(v.schedule.slots).length === 0, 'next month hidden before the 20th');
+    ok(v.me.vol.dates.length === 2 && v.dayCounts[dec[0] + '|1'] === 1, 'input still works while hidden');
+    ok((await get(null)).scheduleOpens === '2026-11-20', 'hidden when logged out too');
+    v = await get(su);
+    ok(!v.scheduleOpens && v.schedule.slots[dec[0]]['1']['음향'][0].name === '봉사자', 'admin always sees');
+    ok(!(await get(va, '2026-11')).scheduleOpens, 'current month always visible');
+    ok((await get(va, '2027-01')).scheduleOpens === '2026-12-20', 'two months ahead waits for its own 20th');
+    now = Date.parse('2026-11-19T15:00:00Z'); // 서울 11/20 00:00
+    v = await get(va);
+    ok(!v.scheduleOpens && v.schedule.slots[dec[0]]['1']['음향'][0].name === '봉사자', 'opens on the 20th (Seoul time)');
+  }
+
   summary();
 })().catch(e => { console.error(e); process.exitCode = 1; });

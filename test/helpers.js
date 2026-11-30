@@ -53,7 +53,7 @@ function makeServer(opts) {
     sessionSecret: 'test-secret', sessionDays: 60, publicUrl: opts.publicUrl || 'https://test.example',
     fetch: fakeKakao(opts.kakaoUsers || {}),
     kakao: { restKey: 'RESTKEY', clientSecret: 'CS' },
-    deps: { store, config, kakaoReady: true, setupCode: 'SETUP-123', calendar, push,
+    deps: { store, config, kakaoReady: true, setupCode: 'SETUP-123', calendar, push, now: opts.now,
       calendarLinks: calendar ? { google: 'https://calendar.google.com/x', ical: 'https://x/ical' } : null },
   };
   async function call(method, path, { body, cookie, headers } = {}) {

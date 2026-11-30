@@ -254,7 +254,8 @@ async function api(path,body){
 const blankForm=()=>({id:"",name:"",roles:[],dates:[],dateRoles:{},touched:[],lockedCats:[],svcLock:{}});
 const formFrom=v=>({id:v.id,name:v.name,roles:[...v.roles],dates:[...(v.dates||[])],dateRoles:JSON.parse(JSON.stringify(v.dateRoles||{})),touched:[],lockedCats:[...v.lockedCats],svcLock:{...v.svcLock}});
 const blankNew=()=>({name:"",roles:[],lockedCats:[],svcLock:{},prio:{}});
-const state={month:shiftMonth(monthKeyOf(new Date()),1),view:null,loading:true,error:"",loginMsg:"",formOwner:"",
+// 1~19일에는 이번 달, 20일부터는 다음 달을 먼저 보여 줘요 (다음 달 스케줄이 20일에 공개되고, 월말에 다음 달 일정을 입력하니까)
+const state={month:new Date().getDate()>=20?shiftMonth(monthKeyOf(new Date()),1):monthKeyOf(new Date()),view:null,loading:true,error:"",loginMsg:"",formOwner:"",
   tab:"input",form:blankForm(),filter:"전체",editCell:null,volDraft:{},newVol:blankNew(),roleDraft:{},
   toast:"",toastErr:false,toastAt:"",busy:false,confirmDel:null,confirmReset:null,confirmUnlink:null,
   linkPick:"",newReg:false,proxyId:"",evDraft:null,confirmEvDel:null,adminDraft:{},adminPick:"",volOpen:"",volQuery:"",volFilter:"all",volRole:"",volSort:"name",newVolOpen:false,pushLocal:"",pushChecking:false,noticesAll:false,noticeDraft:null,noticeSeen:null,pairForm:{},mq:{}};
@@ -514,6 +515,9 @@ function calHtml(){
 
 function renderSchedule(){
   const days=sundays(state.month),admin=isAdmin(),{slots,finalCats}=V().schedule;
+  if(V().scheduleOpens){const o=V().scheduleOpens;
+    $("#view").innerHTML=`${noticesHtml()}<div class="panel empty"><b>${esc(mLabel(state.month))} 스케줄은 ${+o.slice(5,7)}월 ${+o.slice(8)}일부터 볼 수 있어요</b>
+      그 전까지 ‘가능한 날짜 입력’ 탭에서 ${esc(mLabel(state.month))} 가능한 예배를 체크해 주세요. 지금 스케줄은 ‹ 버튼으로 이번 달에서 확인할 수 있어요.</div>`;return}
   if(!V().vols.length){
     $("#view").innerHTML=`<div class="panel empty"><b>아직 입력한 봉사자가 없어요</b>‘가능한 날짜 입력’ 탭에서 이름과 가능한 예배를 체크하면 이곳에 스케줄이 자동으로 채워집니다.</div>`;return}
   const cats=state.filter==="전체"?V().cats.map(c=>c.name):[state.filter];
