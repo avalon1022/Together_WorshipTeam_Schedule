@@ -703,5 +703,41 @@ const L = require('../functions/src/logic');
     ok(!v.scheduleOpens && v.schedule.slots[dec[0]]['1']['음향'][0].name === '봉사자', 'opens on the 20th (Seoul time)');
   }
 
+  /* ---------- 주 역할 ---------- */
+  {
+    const S17 = makeServer({ kakaoUsers });
+    const su = await S17.login('c1'), bteam = await S17.login('c3');
+    const post = (who, path, body) => S17.call('POST', path, { cookie: who.cookie, body: Object.assign({ month: M }, body) });
+    await post(su, '/api/setup', { code: 'SETUP-123' });
+    await post(su, '/api/admin/setAdmin', { kakaoId: '1003', admin: { cats: ['방송팀'] } });
+    for (const [n, r] of [['다재', ['인도', '싱어']], ['인도B', ['인도']], ['싱어C', ['싱어']], ['싱어D', ['싱어']]]) await post(su, '/api/admin/saveVolunteer', { name: n, roles: r });
+    let v = (await S17.call('GET', '/api/view?month=' + M, { cookie: su.cookie })).json;
+    const id = n => v.vols.find(x => x.name === n).id;
+    for (const n of ['다재', '인도B', '싱어C', '싱어D']) await post(su, '/api/admin/saveDates', { id: id(n), dates: dec.flatMap(both) });
+    const roleOf = (vw, name) => dec.flatMap(d => ['1', '2'].flatMap(s => Object.entries(vw.schedule.slots[d][s] || {}).filter(([r, ps]) => ps.some(p => p.name === name)).map(([r]) => r)));
+    let r = await post(bteam, '/api/admin/saveVolunteer', { id: id('다재'), name: '다재', roles: [], mainRole: '인도' });
+    v = (await S17.call('GET', '/api/view?month=' + M, { cookie: su.cookie })).json;
+    ok(!v.vols.find(x => x.name === '다재').mainRole, 'other team admin cannot set main role');
+    r = await post(su, '/api/admin/saveVolunteer', { id: id('다재'), name: '다재', roles: ['인도', '싱어'], mainRole: '인도' });
+    v = r.json;
+    ok(v.vols.find(x => x.name === '다재').mainRole === '인도', 'main role saved');
+    const roles = roleOf(v, '다재');
+    ok(roles.length > 0 && roles.every(x => x === '인도'), 'with enough singers, main-role person serves only as 인도');
+    ok((await S17.call('GET', '/api/view?month=' + M)).json.vols.every(x => x.mainRole === undefined), 'main role not public');
+    // 그날 '싱어만' 고르면 주 역할보다 우선
+    await post(su, '/api/admin/saveDates', { id: id('다재'), dates: dec.flatMap(both), dateRoles: { [dec[0] + '|1']: ['싱어'] } });
+    await post(su, '/api/admin/saveDates', { id: id('싱어D'), dates: dec.filter(d => d !== dec[0]).flatMap(both) });
+    v = (await S17.call('GET', '/api/view?month=' + M, { cookie: su.cookie })).json;
+    ok(v.schedule.slots[dec[0]]['1']['싱어'].some(p => p.name === '다재'), 'date role choice beats main role');
+    // 싱어가 모자라면 주 역할이 아니어도 빈자리를 채움
+    await post(su, '/api/admin/saveDates', { id: id('싱어D'), dates: [] });
+    await post(su, '/api/admin/saveDates', { id: id('다재'), dates: dec.flatMap(both) });
+    v = (await S17.call('GET', '/api/view?month=' + M, { cookie: su.cookie })).json;
+    ok(dec.every(d => v.schedule.slots[d]['1']['싱어'].length === 2), 'fills other role when nobody else can');
+    // 역할에서 주 역할을 빼면 주 역할도 사라짐
+    r = await post(su, '/api/admin/saveVolunteer', { id: id('다재'), name: '다재', roles: ['싱어'] });
+    ok(!r.json.vols.find(x => x.name === '다재').mainRole, 'removing the role clears main role');
+  }
+
   summary();
 })().catch(e => { console.error(e); process.exitCode = 1; });

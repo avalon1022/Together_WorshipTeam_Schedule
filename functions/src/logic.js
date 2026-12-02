@@ -6,6 +6,7 @@
  *   roles:     [{ cat, name, count }],
  *   vols:      [{ id, name, roles, dates, dateRoles, lockedCats, svcLock, prio, kakaoId }],
  *              dateRoles: { '날짜|시간대': [역할] }  그날 맡을 역할만 고른 경우 (없으면 모든 역할)
+ *              mainRole: 역할 이름  관리자가 정한 주 역할 (다른 역할은 그 칸에 설 사람이 없을 때만)
  *   pairs:     [{ id, a, b, type: 'together' | 'apart' }]  같은 날 함께 배정 / 같은 날 피하기
  *              prio: { 팀: 'high' | 'low' }  관리자 배정 우선순위 (usePriority 팀만, 관리자에게만 보임)
  *   events:    [{ id, name, date, teams, slots: [{ k, label, start, end }] }],
@@ -25,6 +26,8 @@ const PRIORITIES = ['high', 'low'];
 const PRIO_WEIGHT = 20;
 // 함께/따로 규칙: 짝이 이미 그날 배정됐으면 '함께'는 크게 당기고, '피하기'는 거의 빼요(대신 설 사람이 없을 때만 배정).
 const PAIR_TOGETHER = 15, PAIR_TOGETHER_HINT = 3, PAIR_APART = 100;
+// 주 역할: 그날 주 역할도 할 수 있는데 다른 역할 칸이면 크게 미뤄요 (다른 사람이 없을 때만 배정).
+const MAIN_ROLE_OTHER = 50;
 const usesPrio = (ctx, cat) => !!(ctx.cats.find(c => c.name === cat) || {}).usePriority;
 
 class UserError extends Error {
@@ -247,6 +250,10 @@ function buildSchedule(ctx, key, depth, memo) {
           sc -= 10;
           if (sameRoleElsewhere(v)) sc -= 5;
         }
+        if (v.mainRole && v.mainRole !== t.r.name && v.roles.indexOf(v.mainRole) >= 0) {
+          const dr = (v.dateRoles || {})[d + '|' + o.s];
+          if (!dr || dr.indexOf(v.mainRole) >= 0) sc += MAIN_ROLE_OTHER;
+        }
         (pairsOf[v.id] || []).forEach(p => {
           if (p.type === 'apart') { if (today.has(p.other)) sc += PAIR_APART; return; }
           if (today.has(p.other)) sc -= PAIR_TOGETHER;
@@ -328,6 +335,7 @@ function adminExtras(ctx, month, admin, view, memo) {
     return Object.assign(publicVol(v), {
       dates,
       dateRoles,
+      mainRole: v.mainRole || '',
       prio,
       stats: { now: now[v.id] || 0, recent: recent[v.id] || 0, avail: uniq(dates.map(x => x.slice(0, 10))).length },
     });

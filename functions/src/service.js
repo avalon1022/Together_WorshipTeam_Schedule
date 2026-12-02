@@ -29,7 +29,7 @@ function ctxOf(data, config) {
   const catSet = cats.map(c => c.name);
   const roles = (data.roles && data.roles.length ? data.roles : config.DEFAULT_ROLES).filter(r => catSet.indexOf(r.cat) >= 0);
   const vols = Object.values(data.vols).map(v => ({
-    id: v.id, name: v.name, roles: v.roles || [], dates: v.dates || [], dateRoles: v.dateRoles || {},
+    id: v.id, name: v.name, roles: v.roles || [], dates: v.dates || [], dateRoles: v.dateRoles || {}, mainRole: v.mainRole || '',
     lockedCats: (v.lockedCats || []).filter(c => catSet.indexOf(c) >= 0), svcLock: v.svcLock || {}, prio: v.prio || {}, kakaoId: v.kakaoId || '',
   })).sort((a, b) => a.id.localeCompare(b.id));
   const events = Object.values(data.events)
@@ -252,6 +252,7 @@ async function saveMine(deps, auth, body) {
     v.roles = uniq(roles);
     v.dates = uniq((v.dates || []).filter(x => touched.indexOf(x.slice(0, 7)) < 0).concat(dates)).sort();
     v.dateRoles = mergeDateRoles(v, body.dateRoles, touched);
+    if (v.mainRole && (v.roles.indexOf(v.mainRole) < 0 || v.roles.length < 2)) delete v.mainRole;
     v.savedMonths = uniq((v.savedMonths || []).concat(touched)).sort().slice(-24);
     v.updatedAt = nowIso();
     tx.putVol(v);
@@ -321,6 +322,13 @@ ADMIN.saveVolunteer = (tx, ctx, admin, b) => {
       if (L.PRIORITIES.indexOf(p) >= 0) cur.prio[c] = p; else delete cur.prio[c];
     });
   }
+  // 주 역할: 보내온 경우에만 바꿔요. 내가 맡은 팀의 역할로만 정할 수 있고, 다른 팀 역할이 주 역할이면 그대로 둬요.
+  if (typeof b.mainRole === 'string') {
+    const want = b.mainRole;
+    if (want && cur.roles.indexOf(want) >= 0 && mine(want)) cur.mainRole = want;
+    else if (!want && (!cur.mainRole || mine(cur.mainRole))) delete cur.mainRole;
+  }
+  if (cur.mainRole && (cur.roles.indexOf(cur.mainRole) < 0 || cur.roles.length < 2)) delete cur.mainRole;
   if (!cur.roles.length && !curRaw) fail('역할을 하나 이상 골라 주세요.');
   cur.name = name;
   cur.updatedAt = nowIso();
