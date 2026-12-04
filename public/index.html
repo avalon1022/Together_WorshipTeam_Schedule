@@ -103,6 +103,13 @@ textarea{width:100%;font:inherit;margin-top:10px}
 .cell:hover,.cell.on{border-color:var(--accent);background:var(--accent-soft)}
 .tag{display:inline-block;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--gold);background:var(--gold-soft);border-radius:4px;padding:0 5px;margin-left:2px;vertical-align:1px}
 .editor{margin-bottom:14px;border-color:var(--accent)}
+/* 칸 바로 아래(공간이 없으면 위)에 뜨는 수정 창 */
+.ecpop{position:absolute;z-index:40;width:min(380px,calc(100vw - 24px));max-height:min(70vh,560px);overflow:auto;margin:0;
+  box-shadow:0 12px 36px rgba(0,0,0,.22);border-width:2px}
+.ecpop::before{content:"";position:absolute;width:14px;height:14px;background:inherit;border:inherit;border-right:0;border-bottom:0;
+  transform:rotate(45deg);left:var(--ax,50%);top:-9px;margin-left:-7px}
+.ecpop.above::before{top:auto;bottom:-9px;transform:rotate(225deg)}
+.ecpop:not(.placed){visibility:hidden}
 .editor h3{font-family:var(--f-display);font-size:18px;margin:0 0 12px}
 .slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-bottom:14px}
 .warn{color:var(--warn);font-size:13px;margin:0 0 12px}
@@ -332,6 +339,7 @@ function render(){
     if(state.tab==="settings")return renderSettings();
     $("#view").innerHTML=`<div class="panel empty"><b>${state.error?"불러오지 못했어요":"불러오는 중…"}</b></div>`;return}
   ({input:renderInput,schedule:renderSchedule,settings:renderSettings})[state.tab]();
+  if(state.tab==="schedule"&&state.editCell)placeEditor(state.editJustOpened),state.editJustOpened=false;
 }
 // 안내 문구는 한 곳에만 나옵니다. at을 주면 그 자리(예: "ev" = 특별 일정 칸)에 나와요.
 const toastHtml=(at="")=>(state.toastAt||"")===at?`<span class="toast${state.toastErr?" err":""}" id="toast" role="status">${esc(state.toast)}</span>`:"";
@@ -473,6 +481,24 @@ function blocks(){
 }
 function occInfo(d,s){for(const b of blocks())for(const o of b.occ)if(o.d===d&&o.s===s)return Object.assign({title:b.title},o);return null}
 function occName(d,s){const o=occInfo(d,s);if(!o)return "";return o.sunday?o.label:`${o.title} ${o.label}`}
+// 수정 창을 누른 칸 바로 아래에 붙입니다. 아래 공간이 모자라면 칸 위에 띄워요.
+function placeEditor(scroll){
+  const pop=$("#ecpop"),cell=document.querySelector(".cell.on");if(!pop)return;
+  if(!cell){pop.classList.add("placed");return}
+  const r=cell.getBoundingClientRect(),vw=document.documentElement.clientWidth,vh=window.innerHeight;
+  const w=pop.offsetWidth,h=pop.offsetHeight,gap=10;
+  let left=Math.min(Math.max(12,r.left+r.width/2-w/2),vw-w-12);
+  const below=r.bottom+gap+h<=vh||r.top-gap-h<0;
+  const top=below?r.bottom+gap:r.top-gap-h;
+  const op=(pop.offsetParent||document.body).getBoundingClientRect(); // 위치 기준 요소 기준으로 바꿔 넣기
+  pop.style.left=(left-op.left)+"px";pop.style.top=(top-op.top)+"px";
+  pop.style.setProperty("--ax",Math.min(Math.max(18,r.left+r.width/2-left),w-18)+"px");
+  pop.classList.toggle("above",!below);pop.classList.add("placed");
+  if(scroll){const pr=pop.getBoundingClientRect();if(pr.bottom>vh||pr.top<0)pop.scrollIntoView({block:"nearest",behavior:"smooth"})}
+}
+window.addEventListener("resize",()=>placeEditor(false));
+document.addEventListener("scroll",e=>{if(e.target&&e.target.classList&&e.target.classList.contains("tablebox"))placeEditor(false)},true);
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&state.editCell){state.editCell=null;render()}});
 function renderEditor(slots){
   const ec=state.editCell;if(!ec)return "";
   const role=V().roles.find(r=>r.name===ec.role);if(!role)return "";
@@ -502,7 +528,7 @@ function renderEditor(slots){
     if(ot&&!(bothOk(cat)&&bothOk(roleCat(ot.r))))warns.push(`${v.name}님은 ${ot.label}에 ${jo(ot.r,"을","를")} 맡고 있어요. ${jo(cat,"은","는")} ${info.sunday?"하루에 한 부만":"한 이벤트에서 한 시간대만"} 섬기는 게 원칙이에요.`);
     if(!avail(v))warns.push(`${v.name}님은 ${where}에 가능하다고 체크하지 않았어요${info.sunday&&v.svcLock[cat]?` (${cat} ${svcLabel(v.svcLock[cat])} 고정)`:""}.`)});
   const hasOv=!final&&Array.isArray((((V().overrides||{})[ec.d]||{})[ec.s]||{})[ec.role]);
-  return `<section class="panel editor">
+  return `<section class="panel editor ecpop" id="ecpop" role="dialog" aria-label="칸 수정">
     <h3>${dLabel(ec.d)} ${esc(occName(ec.d,ec.s))} · ${esc(cat)} ${esc(ec.role)} <span class="hint">필요 ${role.count}명</span></h3>
     <div class="slots">${Array.from({length:n},(_,i)=>sel(i)).join("")}</div>
     ${warns.map(w=>`<p class="warn">${esc(w)}</p>`).join("")}
@@ -572,12 +598,12 @@ function renderSchedule(){
       ${finalBtns}
     </div>
   </div>
-  ${admin?renderEditor(slots):""}
   ${admin&&!state.editCell&&cats.some(editable)?`<p class="hint" style="margin:0 0 10px">칸을 누르면 그 칸의 사람을 직접 바꿀 수 있어요.</p>`:""}
   <div class="tablebox"><table><thead>${head1}${head2}</thead><tbody>${rows}</tbody></table></div>
   <div id="copyArea"></div>
   ${toastHtml()}
   ${calHtml()}
+  ${admin?renderEditor(slots):""}
   ${admin?`<h2>${esc(mLabel(state.month))} 봉사 횟수${state.filter==="전체"?"":` · ${esc(state.filter)}`} <span class="scope">관리자만 보임</span></h2>
   <div class="tally wide">${list.map(([n,,t])=>`<div><b>${esc(n)}</b><span>${esc(t)}</span></div>`).join("")}</div>
   <p class="hint" style="margin-top:14px">횟수는 봉사한 주일 수입니다(1부·2부를 모두 섬겨도 1회, 특별 일정은 넣지 않음). 가능·지난 2달 통계는 관리하는 팀 기준입니다. 배정 기준: 사람 구하기 어려운 칸부터 채우고, 이번 달·지난달·전전달에 덜 섬긴 사람과 지난주에 쉬었던 사람을 먼저 배정합니다. 찬양팀은 관리 탭에서 정한 배정 우선순위(자주·가끔)도 크게 반영합니다. 방송팀은 하루에 한 부만, 찬양팀은 1부 팀이 2부에도 이어서 섬기도록 배정합니다.</p>`:""}`;
@@ -1096,7 +1122,8 @@ document.addEventListener("click",async e=>{
   if(t.id==="setupSave")return setupAdmin();
   // 이하 관리자 동작
   if(t.dataset.cell){const d=t.dataset.cell,s=t.dataset.svc,role=t.dataset.crole;
-    state.editCell={d,s,role,picks:cellPeople(V().schedule.slots,d,s,role).map(p=>p.id)};return render()}
+    if(state.editCell&&state.editCell.d===d&&state.editCell.s===s&&state.editCell.role===role){state.editCell=null;return render()} // 같은 칸을 다시 누르면 닫기
+    state.editCell={d,s,role,picks:cellPeople(V().schedule.slots,d,s,role).map(p=>p.id)};state.editJustOpened=true;return render()}
   if(t.id==="ecAdd"){state.editCell.picks.push("");return render()}
   if(t.id==="ecClose"){state.editCell=null;return render()}
   if(t.id==="ecSave"||t.id==="ecAuto"){
