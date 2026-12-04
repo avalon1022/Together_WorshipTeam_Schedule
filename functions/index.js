@@ -8,7 +8,7 @@ const { onRequest } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { defineSecret, defineString } = require('firebase-functions/params');
 const admin = require('firebase-admin');
-const { GoogleAuth } = require('google-auth-library');
+// google-auth-library, web-push는 처음 쓸 때 불러옵니다 (서버가 켜지는 시간을 줄이려고).
 
 const config = require('./config');
 const { Store, FirestoreAdapter } = require('./src/store');
@@ -33,7 +33,7 @@ const store = new Store(new FirestoreAdapter(admin.firestore()));
 
 let googleAuth = null;
 async function calendarToken() {
-  googleAuth = googleAuth || new GoogleAuth({ scopes: ['https://www.googleapis.com/auth/calendar.events'] });
+  if (!googleAuth) { const { GoogleAuth } = require('google-auth-library'); googleAuth = new GoogleAuth({ scopes: ['https://www.googleapis.com/auth/calendar.events'] }); }
   const client = await googleAuth.getClient();
   const t = await client.getAccessToken();
   return t.token || t;
@@ -46,11 +46,14 @@ function getPush() {
   const priv = (VAPID_PRIVATE_KEY.value() || '').trim();
   if (!priv) return (pushClient = null);
   try {
-    const webpush = require('web-push');
     const publicKey = publicKeyFrom(priv);
     const url = PUBLIC_URL.value().trim();
-    webpush.setVapidDetails(/^https:\/\//.test(url) ? url : 'mailto:noreply@example.com', publicKey, priv);
-    pushClient = { publicKey, recent: new Map(), send: (sub, payload) => webpush.sendNotification(sub, payload, { TTL: 86400 }) };
+    let webpush = null;
+    const lib = () => {
+      if (!webpush) { webpush = require('web-push'); webpush.setVapidDetails(/^https:\/\//.test(url) ? url : 'mailto:noreply@example.com', publicKey, priv); }
+      return webpush;
+    };
+    pushClient = { publicKey, recent: new Map(), send: (sub, payload) => lib().sendNotification(sub, payload, { TTL: 86400 }) };
   } catch (e) {
     console.error('푸시 알림 설정 오류 (VAPID_PRIVATE_KEY 확인)', e.message);
     pushClient = null;
@@ -59,7 +62,8 @@ function getPush() {
 }
 
 exports.api = onRequest(
-  { region: config.REGION, secrets: [SESSION_SECRET, KAKAO_CLIENT_SECRET, ADMIN_SETUP_CODE, VAPID_PRIVATE_KEY], maxInstances: 5, memory: '256MiB' },
+  // CPU 1개: 256MiB(CPU 1/6개)일 때보다 켜지는 시간과 응답이 빠르고, 한 서버가 여러 요청을 동시에 처리해요.
+  { region: config.REGION, secrets: [SESSION_SECRET, KAKAO_CLIENT_SECRET, ADMIN_SETUP_CODE, VAPID_PRIVATE_KEY], maxInstances: 5, memory: '512MiB', cpu: 1, concurrency: 40 },
   async (req, res) => {
     const calendarId = CALENDAR_ID.value().trim();
     const env = {
@@ -98,5 +102,16 @@ exports.remindMissing = onSchedule(
   async () => {
     const r = await S.remindInput({ store, config, push: getPush() });
     if (r.kind) console.log('일정 입력 알림', r.kind, r.month, '미입력 ' + r.missing.length + '명', r.sent + '대 발송');
+  },
+);
+
+// 서버 깨워 두기: 사람들이 쓰는 시간(서울 6시~23시)에 10분마다 가볍게 불러서,
+// 오래 쉬다가 처음 열 때 몇 초씩 기다리는 일(콜드 스타트)을 줄입니다.
+exports.keepWarm = onSchedule(
+  { schedule: '*/10 6-23 * * *', timeZone: 'Asia/Seoul', region: config.REGION, memory: '256MiB', retryCount: 0 },
+  async () => {
+    const url = PUBLIC_URL.value().trim().replace(/\/+$/, '');
+    if (!url) return;
+    try { await fetch(url + '/api/ping', { headers: { 'Cache-Control': 'no-cache' } }); } catch (e) { /* 다음 번에 다시 */ }
   },
 );

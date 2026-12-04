@@ -81,6 +81,8 @@ async function handle(env, req, res) {
 
     // ---------- 화면 데이터 ----------
     if (method === 'GET' && path === '/api/view') return send(res, 200, await S.view(deps, auth, query));
+    // 서버 깨우기용: 데이터도 미리 읽어 둡니다.
+    if (method === 'GET' && path === '/api/ping') { await deps.store.read(); return send(res, 200, { ok: true }); }
 
     if (method !== 'POST' || !path.startsWith('/api/')) return send(res, 404, { error: '없는 주소예요.' });
     // 다른 사이트에서 몰래 보내는 요청을 막기 위해, 이 앱의 화면만 붙이는 머리글을 확인합니다.

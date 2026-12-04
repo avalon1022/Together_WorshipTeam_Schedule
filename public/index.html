@@ -271,13 +271,20 @@ const PRIOS=[["high","자주"],["","보통"],["low","가끔"]];
 
 /* ---------- 서버에서 불러오기 ---------- */
 let loadSeq=0;
+// 마지막으로 받은 화면을 이 기기에 저장해 두고, 다음에 열 때 바로 보여 준 뒤 새 내용으로 바꿉니다.
+const VIEW_CACHE="viewCache:";
+function cachedView(m){try{const c=JSON.parse(localStorage.getItem(VIEW_CACHE+m)||"null");return c&&c.cats?c:null}catch(e){return null}}
+function saveViewCache(m,v){try{localStorage.setItem(VIEW_CACHE+m,JSON.stringify(v));
+  Object.keys(localStorage).filter(k=>k.startsWith(VIEW_CACHE)).sort().slice(0,-3).forEach(k=>localStorage.removeItem(k))}catch(e){}}
+function clearViewCache(){try{Object.keys(localStorage).filter(k=>k.startsWith(VIEW_CACHE)).forEach(k=>localStorage.removeItem(k))}catch(e){}}
 async function load(quiet){
-  const seq=++loadSeq;
-  if(!quiet){state.loading=true;render()}
+  const seq=++loadSeq,m=state.month;
+  if(!quiet){const c=cachedView(m);
+    if(c){setView(c);state.loading=false;state.error="";render()}else{state.loading=true;render()}}
   try{
-    const v=await api("/api/view?month="+encodeURIComponent(state.month));
+    const v=await api("/api/view?month="+encodeURIComponent(m));
     if(seq!==loadSeq)return;
-    setView(v);state.error="";
+    setView(v);state.error="";saveViewCache(m,v);
   }catch(e){if(seq!==loadSeq)return;state.error=e.message}
   state.loading=false;
   const a=document.activeElement;
@@ -971,6 +978,7 @@ const draftOf=key=>key==="new"?state.newVol:state.volDraft[key];
 
 async function logoutKakao(msg){
   try{await api("/api/logout",{})}catch(e){}
+  clearViewCache();
   state.form=blankForm();state.formOwner="";state.newReg=false;state.linkPick="";state.proxyId="";state.editCell=null;
   await load(false);if(msg)flash(msg,true);
 }
@@ -1219,6 +1227,7 @@ async function copyText(next){
   if(/^\d{4}-\d{2}$/.test(p.get("month")||""))state.month=p.get("month");
   if(p.get("notice")){state.tab="input";state.noticesAll=true}
   if(p.get("login_error"))state.loginMsg=p.get("login_error");
+  if(p.has("login"))clearViewCache(); // 로그인 상태가 바뀌었으니 저장해 둔 화면은 버려요
   if(p.has("login")||p.has("login_error")||p.has("tab")||p.has("month")||p.has("notice"))try{history.replaceState(null,"",location.pathname+location.hash)}catch(e){}
 })();
 render();
@@ -1237,7 +1246,7 @@ var PWA=(()=>{
 const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}}};
 // 홈 화면 앱으로 열었으면 하루에 한 번 서버에 알립니다 (관리자가 설치 인원을 볼 수 있도록)
 function markApp(){
-  if(!PWA.standalone||!state.view||!state.view.me)return;
+  if(!window.PWA||!PWA.standalone||!state.view||!state.view.me)return;
   const today=new Date().toISOString().slice(0,10);
   if(ls.get("appMark")===today)return;ls.set("appMark",today);
   api("/api/mine/app",{}).catch(()=>{});

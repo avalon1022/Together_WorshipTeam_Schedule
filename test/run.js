@@ -201,7 +201,7 @@ const L = require('../functions/src/logic');
   ok(r.status === 200 && !r.json.notice && r.json.calendar === null, 'works without calendar');
   // 캘린더 오류 → 확정 유지 + 안내
   S.calendar.upsert = async () => { throw new Error('권한 없음'); };
-  r = await S.call('POST', '/api/admin/setFinal', { cookie: B.cookie, body: { month: M, cat: '찬양팀' } });
+  r = await S.call('POST', '/api/admin/syncCalendar', { cookie: B.cookie, body: { month: M } });
   ok(r.status === 200 && /캘린더에 반영하지 못했어요/.test(r.json.notice || ''), 'calendar error → saved with notice');
 
   /* ---------- 찬양팀 배정 우선순위 ---------- */
@@ -679,6 +679,25 @@ const L = require('../functions/src/logic');
     // 지정 해제 → 모두에게 보임
     r = await post(team, '/api/admin/saveEvent', { event: Object.assign({}, ev, { members: [] }) });
     ok(await seen(vb), 'clearing members shows to team');
+  }
+
+  /* ---------- 캘린더: 바뀐 일정만 보내기 ---------- */
+  {
+    const S18 = makeServer({ kakaoUsers });
+    const su = await S18.login('c1');
+    const post = (path, body) => S18.call('POST', path, { cookie: su.cookie, body: Object.assign({ month: M }, body) });
+    await post('/api/setup', { code: 'SETUP-123' });
+    for (const n of ['음1', '음2']) await post('/api/admin/saveVolunteer', { name: n, roles: ['음향'] });
+    const v = (await S18.call('GET', '/api/view?month=' + M, { cookie: su.cookie })).json;
+    for (const x of v.vols) await post('/api/admin/saveDates', { id: x.id, dates: dec.flatMap(both) });
+    let calls = 0; const up = S18.calendar.upsert; S18.calendar.upsert = async (...a) => { calls++; return up(...a); };
+    await post('/api/admin/setFinal', { cat: '방송팀' });
+    const first = calls; calls = 0;
+    const ps = v.vols.map(x => ({ id: x.id, name: x.name }));
+    await post('/api/admin/editFinalCell', { cat: '방송팀', date: dec[0], svc: '1', role: '음향', ids: [ps[0].id, ps[1].id] });
+    ok(first === 8 && calls === 1, 'editing one confirmed cell sends only that event');
+    calls = 0; await post('/api/admin/syncCalendar', {});
+    ok(calls === 8, 'resync button sends everything');
   }
 
   /* ---------- 다음 달 스케줄은 전달 20일부터 ---------- */

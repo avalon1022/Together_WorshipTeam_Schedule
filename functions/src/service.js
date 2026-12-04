@@ -472,7 +472,7 @@ ADMIN.setFinal = (tx, ctx, admin, b, month) => {
 ADMIN.syncCalendar = (tx, ctx, admin, b, month) => {
   const cats = L.editableCats(ctx, admin).filter(c => ctx.confirmed[month + '|' + c] || tx.data.calendar[month + '|' + c]);
   if (!cats.length) fail('이 달에는 확정된 스케줄이 없어요. 먼저 팀 스케줄을 확정해 주세요.');
-  return { sync: cats.map(c => [month, c]) };
+  return { sync: cats.map(c => [month, c]), forceSync: true };
 };
 
 ADMIN.unsetFinal = (tx, ctx, admin, b, month) => {
@@ -610,10 +610,9 @@ async function adminAction(deps, auth, action, body) {
     return fn(tx, ctx, admin, Object.assign({}, body, { __by: auth.kakaoId }), month) || {};
   });
   const notes = res.warn ? [res.warn] : [];
-  for (const [m, c] of uniq((res.sync || []).map(x => x.join('|'))).map(x => x.split('|'))) {
-    const n = await syncCalendarSafe(deps, m, c);
-    if (n) notes.push(n);
-  }
+  // 팀·달마다 동시에 맞춥니다.
+  const syncs = uniq((res.sync || []).map(x => x.join('|'))).map(x => x.split('|'));
+  (await Promise.all(syncs.map(([m, c]) => syncCalendarSafe(deps, m, c, res.forceSync)))).forEach(n => { if (n) notes.push(n); });
   if (action === 'setFinal' || action === 'unsetFinal') {
     const data = await deps.store.read();
     const vol = Object.values(data.vols).find(x => x.kakaoId === auth.kakaoId);
@@ -910,13 +909,15 @@ async function pushNotice(deps, notice, except) {
 
 /* ---------- 구글 캘린더 ---------- */
 // 확정된 팀 스케줄을 예배·팀마다 일정 하나로 올립니다. 확정이 풀리면 그 팀 일정은 지웁니다.
-async function syncCalendar(deps, month, cat) {
+// force: 바뀌지 않은 일정도 다시 보냄 ('캘린더에 다시 반영' 버튼)
+async function syncCalendar(deps, month, cat, force) {
   if (!deps.calendar) return;
   const data = await deps.store.read();
   const ctx = ctxOf(data, deps.config);
   const key = month + '|' + cat;
   const slots = ctx.confirmed[key] || null;
   const stored = ((data.calendar[key] || {}).map) || {};
+  const storedSig = ((data.calendar[key] || {}).sig) || {};
   if (!slots && !Object.keys(stored).length) return;
 
   const desired = {};
@@ -930,7 +931,7 @@ async function syncCalendar(deps, month, cat) {
       desired[o.d + '|' + o.s] = { o, lines };
     });
   }
-  const map = {};
+  const map = {}, sig = {}, jobs = [];
   for (const k of Object.keys(desired)) {
     const { o, lines } = desired[k];
     const people = uniq([].concat(...lines.map(l => l.names)));
@@ -940,15 +941,22 @@ async function syncCalendar(deps, month, cat) {
       description: `${what} ${cat} 봉사\n\n` + lines.map(l => `${l.role}: ${l.names.join(', ') || '(미정)'}`).join('\n') +
         `\n\n${deps.config.APP_NAME}에서 자동으로 만든 일정입니다. 변경은 웹앱에서 해 주세요.`,
     }, eventTimes(o.d, o.start, o.end));
-    map[k] = await deps.calendar.upsert(stored[k] || null, ev);
+    sig[k] = require('crypto').createHash('sha1').update(JSON.stringify(ev)).digest('hex').slice(0, 12);
+    // 이미 올라가 있고 내용이 같으면 건너뜀 (확정된 칸 하나를 고칠 때 그 일정만 보내도록)
+    if (!force && stored[k] && storedSig[k] === sig[k]) { map[k] = stored[k]; continue; }
+    jobs.push(async () => { map[k] = await deps.calendar.upsert(stored[k] || null, ev); });
   }
-  for (const k of Object.keys(stored)) {
-    if (!desired[k]) { try { await deps.calendar.remove(stored[k]); } catch (e) { /* 이미 지워진 일정 */ } }
-  }
-  await deps.store.transact(tx => { tx.putCal(key, Object.keys(map).length ? { map } : null); });
+  Object.keys(stored).forEach(k => {
+    if (!desired[k]) jobs.push(async () => { try { await deps.calendar.remove(stored[k]); } catch (e) { /* 이미 지워진 일정 */ } });
+  });
+  // 구글 캘린더 요청은 4개씩 동시에 보냅니다 (하나씩 기다리면 느려요)
+  for (let i = 0; i < jobs.length; i += 4) await Promise.all(jobs.slice(i, i + 4).map(f => f()));
+  const keep = {};
+  Object.keys(map).forEach(k => { keep[k] = sig[k]; });
+  await deps.store.transact(tx => { tx.putCal(key, Object.keys(map).length ? { map, sig: keep } : null); });
 }
-async function syncCalendarSafe(deps, month, cat) {
-  try { await syncCalendar(deps, month, cat); return ''; }
+async function syncCalendarSafe(deps, month, cat, force) {
+  try { await syncCalendar(deps, month, cat, force); return ''; }
   catch (e) { return `스케줄은 저장됐지만 구글 캘린더에 반영하지 못했어요: ${e.message}`; }
 }
 
