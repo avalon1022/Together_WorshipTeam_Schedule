@@ -631,6 +631,62 @@ async function adminAction(deps, auth, action, body) {
   return v;
 }
 
+/* ---------- 서버 사용량 (전체 관리자) ---------- */
+// 함수 이름(Cloud Run 서비스 이름)별 이름표와 자원 (index.js 설정과 맞춰 두세요)
+const SERVER_FUNCS = {
+  api: { label: '앱 서버', cpu: 1, gib: 0.5 },
+  keepwarm: { label: '서버 깨우기', cpu: 1 / 6, gib: 0.25 },
+  remindduty: { label: '봉사 전날 알림', cpu: 1 / 6, gib: 0.25 },
+  remindmissing: { label: '일정 입력 알림', cpu: 1 / 6, gib: 0.25 },
+};
+// 무료 사용량 (Cloud Run 요청 기반 요금 · Firestore 하루 한도). 서울 리전은 요금이 조금 높아 실제 무료 범위는 이보다 약간 작아요.
+const FREE = { requests: 2000000, vcpuSec: 180000, gibSec: 360000, readsPerDay: 50000, writesPerDay: 20000 };
+async function usage(deps, auth, body) {
+  const data = await deps.store.read();
+  needSuper(data, auth);
+  const mon = deps.monitoring;
+  if (!mon) fail('서버 사용량을 읽을 수 없는 환경이에요.');
+  const now = deps.now ? deps.now() : Date.now();
+  if (!body.refresh && mon.cache && now - mon.cache.at < 10 * 60 * 1000) return mon.cache.value;
+  const seoul = new Date(now + 9 * 3600 * 1000);
+  const monthStart = Date.UTC(seoul.getUTCFullYear(), seoul.getUTCMonth(), 1) - 9 * 3600 * 1000;
+  const dayStart = Date.UTC(seoul.getUTCFullYear(), seoul.getUTCMonth(), seoul.getUTCDate()) - 9 * 3600 * 1000;
+  const SVC = 'resource.label.service_name';
+  let r;
+  try {
+    r = await Promise.all([
+      mon.sum('run.googleapis.com/request_count', monthStart, now, SVC),
+      mon.sum('run.googleapis.com/container/billable_instance_time', monthStart, now, SVC),
+      mon.sum('firestore.googleapis.com/document/read_count', monthStart, now),
+      mon.sum('firestore.googleapis.com/document/write_count', monthStart, now),
+      mon.sum('firestore.googleapis.com/document/read_count', dayStart, now),
+      mon.sum('firestore.googleapis.com/document/write_count', dayStart, now),
+    ]);
+  } catch (e) {
+    if (e.status === 403 || e.status === 401) fail('서버 사용량을 읽을 권한이 없어요. Google Cloud 콘솔에서 앱 서버 계정(…-compute@developer.gserviceaccount.com)에 ‘모니터링 뷰어’ 역할을 추가해 주세요.');
+    console.error('서버 사용량 조회 실패', e);
+    fail('서버 사용량을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.');
+  }
+  const [reqs, inst, mR, mW, dR, dW] = r;
+  const names = Object.keys(SERVER_FUNCS).concat(Object.keys(reqs).concat(Object.keys(inst)).filter(n => !SERVER_FUNCS[n]));
+  const services = uniq(names).map(n => {
+    const f = SERVER_FUNCS[n] || { label: n, cpu: 1, gib: 0.5 };
+    const sec = inst[n] || 0;
+    return { name: n, label: f.label, requests: Math.round(reqs[n] || 0), instanceSec: Math.round(sec), vcpuSec: Math.round(sec * f.cpu), gibSec: Math.round(sec * f.gib) };
+  }).filter(s => SERVER_FUNCS[s.name] || s.requests || s.instanceSec);
+  const tot = k => services.reduce((a, s) => a + s[k], 0);
+  const value = {
+    month: new Date(monthStart + 9 * 3600 * 1000).toISOString().slice(0, 7), asOf: new Date(now).toISOString(),
+    services,
+    totals: { requests: tot('requests'), vcpuSec: tot('vcpuSec'), gibSec: tot('gibSec') },
+    firestore: { monthReads: Math.round(mR[''] || 0), monthWrites: Math.round(mW[''] || 0), todayReads: Math.round(dR[''] || 0), todayWrites: Math.round(dW[''] || 0) },
+    free: FREE,
+    billingUrl: 'https://console.cloud.google.com/billing/linkedaccount?project=' + encodeURIComponent(mon.projectId || ''),
+  };
+  mon.cache = { at: now, value };
+  return value;
+}
+
 /* ---------- 관리자 푸시 알림 (전체 관리자만 받음) ---------- */
 // msg = { title, body, url, tag }, opt = { except: 보내지 않을 카카오 회원번호, to: [받을 회원번호], throttleKey, throttleMs }
 async function notify(deps, msg, opt) {
@@ -960,4 +1016,4 @@ async function syncCalendarSafe(deps, month, cat, force) {
   catch (e) { return `스케줄은 저장됐지만 구글 캘린더에 반영하지 못했어요: ${e.message}`; }
 }
 
-module.exports = { ctxOf, migrate, view, recordLogin, markApp, linkMine, saveMine, setup, adminAction, syncCalendar, notify, pushSubscribe, pushUnsubscribe, pushTest, pushPrefs, inputPlan, remindInput, remindDuty, ADMIN };
+module.exports = { ctxOf, migrate, view, recordLogin, markApp, linkMine, saveMine, setup, adminAction, syncCalendar, notify, pushSubscribe, pushUnsubscribe, pushTest, pushPrefs, usage, inputPlan, remindInput, remindDuty, ADMIN };

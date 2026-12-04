@@ -173,6 +173,15 @@ textarea.nbody{width:100%;min-height:96px;resize:vertical;font:inherit;padding:1
 .guide .ico{display:inline-flex;vertical-align:-4px;width:22px;height:22px;border:1px solid var(--line);border-radius:6px;align-items:center;justify-content:center;margin:0 2px}
 .guide .ico svg{width:15px;height:15px}
 .guide .why{background:var(--bg);border-radius:10px;padding:10px 12px;font-size:13px;margin-top:10px}
+.usage .bar{height:10px;border-radius:999px;background:var(--accent-soft);overflow:hidden;margin:6px 0 2px}
+.usage .bar i{display:block;height:100%;border-radius:999px;background:var(--accent);min-width:2px}
+.usage .bar i.mid{background:var(--gold)}.usage .bar i.hi{background:var(--warn)}
+.usage .urow{margin-top:12px}.usage .urow .top{display:flex;justify-content:space-between;gap:10px;font-size:14px}
+.usage .urow .top span:last-child{color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.usage table{width:100%;min-width:0;border-collapse:collapse;margin-top:12px;font-size:13px}
+.usage th,.usage td{text-align:right;padding:6px 4px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums;white-space:nowrap;min-width:0;background:none;position:static}
+.usage th{font-size:12px;color:var(--muted);font-weight:600}
+.usage th:first-child,.usage td:first-child{text-align:left}
 .install{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:0 0 16px}
 .install img{width:40px;height:40px;border-radius:10px;flex:none}
 .install .txt{flex:1;min-width:180px;font-size:14px}
@@ -258,7 +267,7 @@ const blankNew=()=>({name:"",roles:[],lockedCats:[],svcLock:{},prio:{}});
 const state={month:new Date().getDate()>=20?shiftMonth(monthKeyOf(new Date()),1):monthKeyOf(new Date()),view:null,loading:true,error:"",loginMsg:"",formOwner:"",
   tab:"input",form:blankForm(),filter:"전체",editCell:null,volDraft:{},newVol:blankNew(),roleDraft:{},
   toast:"",toastErr:false,toastAt:"",busy:false,confirmDel:null,confirmReset:null,confirmUnlink:null,
-  linkPick:"",newReg:false,proxyId:"",evDraft:null,confirmEvDel:null,adminDraft:{},adminPick:"",volOpen:"",volQuery:"",volFilter:"all",volRole:"",volSort:"name",newVolOpen:false,pushLocal:"",pushChecking:false,noticesAll:false,noticeDraft:null,noticeSeen:null,pairForm:{},mq:{}};
+  linkPick:"",newReg:false,proxyId:"",evDraft:null,confirmEvDel:null,adminDraft:{},adminPick:"",volOpen:"",volQuery:"",volFilter:"all",volRole:"",volSort:"name",newVolOpen:false,pushLocal:"",pushChecking:false,noticesAll:false,noticeDraft:null,noticeSeen:null,pairForm:{},mq:{},usage:null,usageBusy:false,usageErr:""};
 const V=()=>state.view;
 const isAdmin=()=>!!(V()&&V().admin);
 const myCats=()=>isAdmin()?V().admin.cats:[];
@@ -804,6 +813,41 @@ async function pushOff(){
   catch(e){flash("알림을 끄지 못했어요: "+(e.message||e),true,"push")}
 }
 
+/* ---------- 서버 사용량 (전체 관리자) ---------- */
+const fmtN=n=>Number(n||0).toLocaleString("ko-KR");
+function usageBar(label,used,limit,unit){
+  const pct=limit?used/limit*100:0,cls=pct>=80?"hi":pct>=50?"mid":"";
+  return `<div class="urow"><div class="top"><span>${esc(label)}</span><span>${fmtN(used)} / ${fmtN(limit)}${unit} · ${pct<0.1&&used?"0.1% 미만":pct.toFixed(1)+"%"}</span></div>
+    <div class="bar" role="img" aria-label="${esc(label)} ${pct.toFixed(1)}%"><i class="${cls}" style="width:${Math.min(100,pct)}%"></i></div></div>`;
+}
+function usageHtml(){
+  const u=state.usage;
+  const head=`<div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0">서버 사용량</h2>
+    <button class="btn ghost small" id="usageLoad" ${state.usageBusy?"disabled":""}>${state.usageBusy?"불러오는 중…":u?"새로고침":"불러오기"}</button></div>`;
+  if(!u)return `<section class="panel usage" style="margin-top:20px">${head}
+    <p class="hint" style="margin-top:8px">이번 달 서버·데이터베이스 사용량을 무료 한도와 비교해 보여 줘요. 읽기는 무료예요.</p>
+    ${state.usageErr?`<p class="toast err" style="display:block;margin-top:8px">${esc(state.usageErr)}</p>`:""}</section>`;
+  const f=u.free,asOf=new Date(u.asOf),day=new Date().getDate();
+  return `<section class="panel usage" style="margin-top:20px">${head}
+    <p class="hint" style="margin-top:6px">${esc(mLabel(u.month))} 1일부터 ${asOf.getMonth()+1}월 ${asOf.getDate()}일 ${String(asOf.getHours()).padStart(2,"0")}:${String(asOf.getMinutes()).padStart(2,"0")}까지 · 몇 분 늦게 반영돼요</p>
+    ${usageBar("서버 요청 수",u.totals.requests,f.requests,"건")}
+    ${usageBar("서버 CPU 시간",u.totals.vcpuSec,f.vcpuSec," vCPU-초")}
+    ${usageBar("서버 메모리 시간",u.totals.gibSec,f.gibSec," GiB-초")}
+    ${usageBar("오늘 데이터 읽기",u.firestore.todayReads,f.readsPerDay,"건")}
+    ${usageBar("오늘 데이터 쓰기",u.firestore.todayWrites,f.writesPerDay,"건")}
+    <table><thead><tr><th>기능</th><th>요청</th><th>CPU 초</th><th>메모리 GiB초</th></tr></thead>
+      <tbody>${u.services.map(x=>`<tr><td>${esc(x.label)}</td><td>${fmtN(x.requests)}</td><td>${fmtN(x.vcpuSec)}</td><td>${fmtN(x.gibSec)}</td></tr>`).join("")}</tbody></table>
+    <p class="hint" style="margin-top:10px">이번 달 데이터 읽기 ${fmtN(u.firestore.monthReads)}건 · 쓰기 ${fmtN(u.firestore.monthWrites)}건 (무료 한도는 하루 기준이에요)<br>
+      무료 한도는 Google 요금표 기준이며, 서울 리전은 요금이 조금 높아 실제 무료 범위는 이보다 약간 작아요. 막대가 주황색(50%)·빨간색(80%)이면 확인해 주세요.</p>
+    <div class="row" style="margin-top:8px"><a class="btn ghost small" href="${esc(u.billingUrl)}" target="_blank" rel="noopener">Google Cloud 결제 보고서 열기 ↗</a></div>
+  </section>`;
+}
+async function loadUsage(refresh){
+  state.usageBusy=true;state.usageErr="";render();
+  try{state.usage=await api("/api/usage",{refresh:!!refresh})}catch(e){if(!authError(e))state.usageErr=e.message}
+  state.usageBusy=false;render();
+}
+
 // 관리 탭 봉사자 목록: 한 사람당 한 줄로 접어 두고, 누르면 펼쳐서 수정합니다.
 const volInCat=(v,c)=>v.roles.some(r=>roleCat(r)===c);
 const volFilterDefs=cats=>[["all","전체",()=>true],...cats.map(c=>[c,c,v=>volInCat(v,c)]),["none","역할 없음",v=>!cats.some(c=>volInCat(v,c))],["unlinked","카카오 미연결",v=>!v.linked],["noapp","앱 미설치",v=>v.linked&&!v.app]];
@@ -958,6 +1002,7 @@ function renderSettings(){
   ${eventsAdminHtml()}
   ${master?usersAdminHtml():""}
   ${pushCardHtml()}
+  ${master?usageHtml():""}
   <section class="panel" style="margin-top:20px">
     <h2>구글 캘린더 연동</h2>
     ${V().calendarReady
@@ -1059,6 +1104,7 @@ document.addEventListener("click",async e=>{
     const fn=V().schedule.finalCats.includes(roleCat(ec.role))?"editFinalCell":"saveOverride";
     state.editCell=null;
     return run("admin/"+fn,{month:M,date:ec.d,svc:ec.s,role:ec.role,ids:revert?null:ids},revert?"이 칸을 자동 배정으로 되돌렸어요.":`${dLabel(ec.d)} ${svcLabel(ec.s)} ${ec.role} 칸을 저장했어요.`)}
+  if(t.id==="usageLoad")return loadUsage(!!state.usage);
   if(t.id==="calSync")return run("admin/syncCalendar",{month:M},`${mLabel(M)} 확정 스케줄을 구글 캘린더에 반영했어요.`,"cal");
   if(t.dataset.final)return run("admin/setFinal",{month:M,cat:t.dataset.final},`${t.dataset.final} 스케줄을 확정하고 구글 캘린더에도 올렸어요.`);
   if(t.dataset.unfinal)return run("admin/unsetFinal",{month:M,cat:t.dataset.unfinal},`${t.dataset.unfinal} 확정을 해제하고 캘린더 일정도 지웠어요. 수동으로 정한 칸 외에는 다시 자동 배정됩니다.`);

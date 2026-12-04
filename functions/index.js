@@ -13,6 +13,7 @@ const admin = require('firebase-admin');
 const config = require('./config');
 const { Store, FirestoreAdapter } = require('./src/store');
 const { makeCalendarClient, calendarLinks } = require('./src/calendar');
+const { makeMonitoringClient } = require('./src/monitoring');
 const { handle } = require('./src/http');
 const S = require('./src/service');
 const { publicKeyFrom } = require('./src/push');
@@ -38,6 +39,18 @@ async function calendarToken() {
   const t = await client.getAccessToken();
   return t.token || t;
 }
+
+// 서버 사용량 읽기 (앱 서버 계정에 '모니터링 뷰어' 역할 필요)
+const PROJECT_ID = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || (JSON.parse(process.env.FIREBASE_CONFIG || '{}').projectId) || '';
+let monAuth = null;
+const monitoring = makeMonitoringClient({
+  projectId: PROJECT_ID, fetch,
+  getToken: async () => {
+    if (!monAuth) { const { GoogleAuth } = require('google-auth-library'); monAuth = new GoogleAuth({ scopes: ['https://www.googleapis.com/auth/monitoring.read'] }); }
+    const t = await (await monAuth.getClient()).getAccessToken();
+    return t.token || t;
+  },
+});
 
 // 푸시 알림 발송기 (VAPID 개인 키가 없으면 알림 기능을 끕니다)
 let pushClient;
@@ -80,6 +93,7 @@ exports.api = onRequest(
         calendar: calendarId ? makeCalendarClient({ calendarId, getToken: calendarToken, fetch }) : null,
         calendarLinks: calendarLinks(calendarId, CALENDAR_ICAL_URL.value().trim()),
         push: getPush(),
+        monitoring,
       },
     };
     await handle(env, req, res);

@@ -758,5 +758,55 @@ const L = require('../functions/src/logic');
     ok(!r.json.vols.find(x => x.name === '다재').mainRole, 'removing the role clears main role');
   }
 
+  /* ---------- 서버 사용량 ---------- */
+  {
+    const calls = [];
+    let fail403 = false;
+    const fake = { projectId: 'demo-proj', async sum(metric, start, end, groupBy) {
+      calls.push({ metric, start, end, groupBy });
+      if (fail403) { const e = new Error('denied'); e.status = 403; throw e; }
+      if (metric.endsWith('request_count')) return { api: 4100, keepwarm: 3200, remindduty: 4 };
+      if (metric.endsWith('billable_instance_time')) return { api: 1200, keepwarm: 1800, remindduty: 6 };
+      if (metric.endsWith('read_count')) return { '': end - start > 86400000 ? 9000 : 410 };
+      return { '': end - start > 86400000 ? 700 : 35 };
+    } };
+    let now = Date.parse('2026-12-04T02:40:00Z'); // 서울 12/4 11:40
+    const S19 = makeServer({ kakaoUsers, monitoring: fake, now: () => now });
+    const su = await S19.login('c1'), team = await S19.login('c3');
+    await S19.call('POST', '/api/setup', { cookie: su.cookie, body: { month: M, code: 'SETUP-123' } });
+    await S19.call('POST', '/api/admin/setAdmin', { cookie: su.cookie, body: { month: M, kakaoId: '1003', admin: { cats: ['찬양팀'] } } });
+    let r = await S19.call('POST', '/api/usage', { cookie: team.cookie, body: {} });
+    ok(r.status === 403, 'team admin cannot see server usage');
+    r = await S19.call('POST', '/api/usage', { cookie: su.cookie, body: {} });
+    const u = r.json;
+    ok(r.status === 200 && u.month === '2026-12' && u.totals.requests === 7304, 'usage totals requests');
+    const api = u.services.find(x => x.name === 'api'), kw = u.services.find(x => x.name === 'keepwarm');
+    ok(api.vcpuSec === 1200 && api.gibSec === 600 && kw.vcpuSec === 300 && kw.gibSec === 450 && u.services.find(x => x.name === 'remindmissing').requests === 0, 'vCPU/GiB seconds from instance time and size');
+    ok(u.firestore.monthReads === 9000 && u.firestore.todayReads === 410 && u.firestore.todayWrites === 35, 'firestore month/today');
+    ok(new Date(calls[0].start).toISOString() === '2026-11-30T15:00:00.000Z' && new Date(calls[4].start).toISOString() === '2026-12-03T15:00:00.000Z', 'month and day start in Seoul time');
+    ok(u.billingUrl.includes('demo-proj') && u.free.vcpuSec === 180000, 'billing link and free tier');
+    const n = calls.length;
+    await S19.call('POST', '/api/usage', { cookie: su.cookie, body: {} });
+    ok(calls.length === n, 'cached for 10 minutes');
+    await S19.call('POST', '/api/usage', { cookie: su.cookie, body: { refresh: true } });
+    ok(calls.length === n + 6, 'refresh bypasses cache');
+    fail403 = true; now += 11 * 60 * 1000;
+    r = await S19.call('POST', '/api/usage', { cookie: su.cookie, body: {} });
+    ok(r.status === 400 && /모니터링 뷰어/.test(r.json.error), 'missing permission explains what to do');
+  }
+
+  {
+    const { makeMonitoringClient } = require('../functions/src/monitoring');
+    const urls = [];
+    const pages = [
+      { timeSeries: [{ resource: { labels: { service_name: 'api' } }, points: [{ value: { int64Value: '40' } }, { value: { int64Value: '2' } }] }], nextPageToken: 'p2' },
+      { timeSeries: [{ resource: { labels: { service_name: 'keepwarm' } }, points: [{ value: { doubleValue: 1.5 } }] }] },
+    ];
+    const mc = makeMonitoringClient({ projectId: 'p1', getToken: async () => 'tok', fetch: async (u, o) => { urls.push([u, o.headers.Authorization]); return { ok: true, json: async () => pages.shift() }; } });
+    const out = await mc.sum('run.googleapis.com/request_count', Date.parse('2026-12-01T00:00:00Z'), Date.parse('2026-12-02T00:00:00Z'), 'resource.label.service_name');
+    ok(out.api === 42 && out.keepwarm === 1.5 && urls.length === 2 && urls[1][0].includes('pageToken=p2') && urls[0][1] === 'Bearer tok', 'monitoring client sums points across pages');
+    ok(urls[0][0].includes('aggregation.alignmentPeriod=86400s') && urls[0][0].includes(encodeURIComponent('metric.type="run.googleapis.com/request_count"')), 'monitoring query parameters');
+  }
+
   summary();
 })().catch(e => { console.error(e); process.exitCode = 1; });

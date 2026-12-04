@@ -34,6 +34,14 @@ const env = {
     store: new Store(new MemoryAdapter()), config, kakaoReady: true, setupCode: 'SETUP-123',
     calendar: { async upsert(id, ev) { const k = id || 'ev' + (++n); calendarEvents[k] = ev; return k; }, async remove(id) { delete calendarEvents[id]; } },
     calendarLinks: { google: 'https://calendar.google.com/', ical: 'https://example.com/basic.ics' },
+    // 미리보기용 서버 사용량: 그럴듯한 숫자를 돌려줍니다.
+    monitoring: { projectId: 'preview-project', async sum(metric, start, end) {
+      const days = Math.max(1, (end - start) / 86400000);
+      if (metric.endsWith('request_count')) return { api: Math.round(310 * days), keepwarm: Math.round(108 * days), remindduty: Math.round(days), remindmissing: Math.round(days) };
+      if (metric.endsWith('billable_instance_time')) return { api: 95 * days, keepwarm: 160 * days, remindduty: 2 * days, remindmissing: 2 * days };
+      if (metric.endsWith('read_count')) return { '': Math.round(1400 * days) };
+      return { '': Math.round(60 * days) };
+    } },
     // 미리보기용 푸시: 실제로 보내지 않고 터미널에 찍기만 합니다.
     push: (() => { const c = require('crypto').createECDH('prime256v1'); c.generateKeys();
       return { publicKey: c.getPublicKey('base64url'), recent: new Map(), async send(sub, payload) { console.log('[푸시]', payload); } }; })(),
